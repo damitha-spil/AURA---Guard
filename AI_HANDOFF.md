@@ -6,6 +6,14 @@
 
 ---
 
+## Fixes after the first live Full QA run, 2026-11-29 (Claude)
+
+- Owner's run fq-mx0xkfho-e24384: 433 passed, 4 failed. Fixed: "home" and "#/home" counted as two pages, which filled the route limit before the settings pages; sidebar and chat history were re-clicked (new `qa-focus.ts`: one sample per list, sidebar once per run); QA Lab autonomous never changed page and stopped at 25 steps (now walks pages, up to 150); sign-in now pauses for the owner and continues; Cua is found in its install folder when PATH is stale; CDP defaults to the dev:qa port.
+- New `qa/defect-insight.ts` and `failure-insight.tsx`: plain explanation, rating, causes, code lines (read-only search), next steps; AI opinion only on request, masked. Tried on the saved run: found the real lines.
+- **Not verified:** these fixes in a new live run; the sign-in pause in the live app; the failure panel's look; an AI answer from a real model.
+
+---
+
 ## Cua client vs the real driver 0.68.0: findings, 2026-11-29 (Claude, cua agent)
 
 - **Checked against the real driver** (`cua-driver describe <tool>` plus real `cua-driver mcp` calls over stdio, on a throwaway WinForms window I opened myself; the binary is `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`, not on PATH in Git Bash). No click or key went to Aura, REO, an editor or a browser.

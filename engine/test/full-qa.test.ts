@@ -55,7 +55,7 @@ function fakeApp(o: FakeOptions = {}) {
         calls.push({ name, args });
         const ok = { content: [{ type: "text", text: "ok" }] };
         if (name === "ui_snapshot") return { content: [{ type: "text", text: "" }], structuredContent: { route: state.route, title: "App", routes: ["#/home", "#/list"], dialogOpen: state.dialog, count: 0, truncated: false, elements: elements(), duplicateIds: state.route === "#/list" ? ["row"] : [] } };
-        if (name === "ui_navigate") { state.route = String(args["url"]); state.dialog = false; return ok; }
+        if (name === "ui_navigate") { state.route = "#/" + String(args["url"]).replace(/^#?\/?/, ""); state.dialog = false; return ok; }
         if (name === "ui_press") { state.dialog = false; return ok; }
         if (name === "ui_diagnostics") return { content: [], structuredContent: { seq: state.seq, entries: state.errors.filter((e) => e.seq > Number(args["sinceSeq"] ?? -1)) } };
         if (name === "ui_click") {
@@ -75,7 +75,7 @@ function fakeApp(o: FakeOptions = {}) {
   return { connectFn, calls, clicked, state };
 }
 
-const quiet: FullQaDeps = { sleep: async () => {}, env: {}, probeCua: async () => ({ available: false, command: "cua-driver", version: null }) };
+const quiet: FullQaDeps = { sleep: async () => {}, env: {}, probeCdp: async () => { throw new Error("no debugging port in tests"); }, probeCua: async () => ({ available: false, command: "cua-driver", version: null }) };
 function saveServer(cfg: GuardConfig, url = "http://127.0.0.1:4555/mcp"): string {
   return upsertExternalMcpServer(cfg.dataDir, { name: "Sample App Dev", transport: "http", url }).id;
 }

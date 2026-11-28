@@ -5,6 +5,8 @@
 // engine/test/fixtures/cua/.
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { envValue } from "../config.ts";
@@ -120,7 +122,9 @@ export function resolveCuaCommand(cfg: GuardConfig): string {
   const fromEnv = envValue("CUA_DRIVER_CMD");
   if (fromEnv) return fromEnv;
   if (cfg.cuaDriver?.command?.trim()) return cfg.cuaDriver.command.trim();
-  return "cua-driver";
+  const local = envValue("LOCALAPPDATA");
+  const installed = local ? join(local, "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe") : "";
+  return installed && existsSync(installed) ? installed : "cua-driver";
 }
 
 /** Checks whether the cua-driver binary is installed and callable (read-only `--version`). */

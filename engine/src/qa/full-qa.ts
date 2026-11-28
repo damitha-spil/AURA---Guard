@@ -246,6 +246,7 @@ async function run(cfg: GuardConfig, opts: FullQaOptions, deps: FullQaDeps): Pro
     if ("reason" in got) return { status: "blocked", reason: got.reason };
     ({ server, bridge } = got);
     result.serverId = got.server.id;
+    sink.waiting = (message) => emit({ kind: "waiting", message });
     explorer = new Explorer({ bridge: got.bridge, sink, list, signal, now, sleep });
     if (got.bridge.has("ui_begin_run")) {
       await got.bridge.call("ui_begin_run", { label: "REO Full QA", total: FULL_QA_PHASES.length });

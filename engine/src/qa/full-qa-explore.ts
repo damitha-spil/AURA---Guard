@@ -8,16 +8,17 @@ import { RunStopped } from "./full-qa-bridge.ts";
 import type { FullQaAction, FullQaFailure, HiddenControl, PhaseId, RiskVerdict, RouteCoverage, Snap, SnapEl, Via } from "./full-qa-types.ts";
 import { classifyRisk, dedupeControls, elKey, elLabel, isPassword, isTextInput, parseSnapshot, RISK_RANK, snapSignature } from "./full-qa-types.ts";
 import type { ForbiddenList } from "./safety.ts";
+import { isSignInScreen, newRunMemory, remember, waitForSignIn, withoutRepeats } from "./qa-focus.ts";
 
 /** Bounds so one run always ends. */
-export const MAX_ROUTES = 25;
+export const MAX_ROUTES = 40;
 /** Clicks and typed fields in the whole run, and per route so one busy screen cannot use them all. */
-export const MAX_ACTIONS = 400;
-export const MAX_ACTIONS_PER_ROUTE = 60;
+export const MAX_ACTIONS = 600;
+export const MAX_ACTIONS_PER_ROUTE = 25;
 /** How many clicks deep the state graph goes below a route's first screen. */
 export const MAX_DEPTH = 2;
 /** Wall time of the UI exploration. */
-export const MAX_EXPLORE_MS = 12 * 60_000;
+export const MAX_EXPLORE_MS = 15 * 60_000;
 /** Time given to the page to react before it is read again. */
 export const SETTLE_MS = 150;
 /** Harmless text typed into fields, then cleared. */
@@ -28,6 +29,7 @@ export interface ExploreSink {
   failure: (f: Omit<FullQaFailure, "id">) => void;
   risky: (label: string, route: string, v: RiskVerdict, via: Via) => void;
   route: (r: RouteCoverage) => void;
+  waiting?: (message: string | null) => void;
   /** Saves a picture of the failing screen and returns its path, when the app can take one. */
   screenshot: () => Promise<string | undefined>;
 }
@@ -66,6 +68,9 @@ export class Explorer {
   private readonly deferred: Deferred[] = [];
   private readonly queue: string[] = [];
   private lastWhat = "";
+  private readonly memory = newRunMemory();
+  /** Set when nobody signed in, so the run does not stop to ask again. */
+  private signInGivenUp = false;
   readonly out: ExploreOutcome = { routes: [], hidden: [], snapshots: new Map(), passed: 0, failed: 0, flaky: [], skipped: 0, notes: [] };
   private readonly d: ExploreDeps;
   private readonly phase: PhaseId;
@@ -98,6 +103,21 @@ export class Explorer {
       }
     }
     return this.current;
+  }
+
+  /** Stops at a sign-in and waits for the owner to do it. The waiting does not use the run's time. */
+  private async handleSignIn(): Promise<void> {
+    if (this.signInGivenUp || !isSignInScreen(this.current)) return;
+    const t0 = this.d.now();
+    const got = await waitForSignIn({ look: () => this.snapshot(), sleep: this.d.sleep, check: () => this.check(), tell: (m) => this.d.sink.waiting?.(m) });
+    this.started += this.d.now() - t0;
+    this.d.sink.action({ phase: this.phase, kind: "check", route: this.current.route, target: "Sign-in by the owner", via: "bridge", status: got === "cleared" ? "passed" : "skipped", durationMs: this.d.now() - t0, detail: got === "cleared" ? "The sign-in screen closed. Testing continues." : "Nobody signed in in time. Testing goes on without it." });
+    if (got === "timeout") {
+      this.signInGivenUp = true;
+      this.out.notes.push("A sign-in was not completed in time, so the screens behind it were not tested.");
+      if (this.d.bridge.has("ui_press")) await this.d.bridge.call("ui_press", { key: "Escape", value: "Escape" });
+      await this.snapshot();
+    }
   }
 
   /** New console, window and promise errors since the last look. Empty when the tool is absent. */
@@ -154,6 +174,7 @@ export class Explorer {
     }
     await this.d.sleep(SETTLE_MS);
     await this.snapshot();
+    await this.handleSignIn();
     this.d.sink.action({ phase: this.phase, kind: "navigate", route, target: route, via: "bridge", status: ok ? "passed" : "failed", durationMs: this.d.now() - t0, detail });
     return ok;
   }
@@ -276,7 +297,7 @@ export class Explorer {
   }
 
   private async exploreState(base: Snap, route: string, depth: number, seen: Set<string>, cov: RouteCoverage, only?: Set<string>): Promise<void> {
-    const controls = dedupeControls(base).filter((e) => !seen.has(elKey(e)) && (!only || only.has(elKey(e))));
+    const controls = withoutRepeats(dedupeControls(base), this.memory).filter((e) => !seen.has(elKey(e)) && (!only || only.has(elKey(e))));
     // Visible before hidden (clicking visible ones may reveal them), then ordinary before risky.
     controls.sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || RISK_RANK[classifyRisk(a, this.d.list).risk] - RISK_RANK[classifyRisk(b, this.d.list).risk]);
     for (const c of controls) {
@@ -311,16 +332,19 @@ export class Explorer {
         this.deferred.push({ route, key, label });
         continue;
       }
+      remember(el, this.memory);
       const before = this.current;
       const beforeKeys = new Set(before.elements.map(elKey));
       await this.act(el, route, cov, force);
-      const after = await this.snapshot();
+      await this.snapshot();
+      await this.handleSignIn();
+      const after = this.current;
       if (after.route !== route) {
         if (after.route && !this.queue.includes(after.route)) this.queue.push(after.route);
         await this.navigate(route);
         continue;
       }
-      const fresh = new Set(dedupeControls(after).map(elKey).filter((k) => !beforeKeys.has(k) && !seen.has(k)));
+      const fresh = new Set(withoutRepeats(dedupeControls(after), this.memory).map(elKey).filter((k) => !beforeKeys.has(k) && !seen.has(k)));
       const opened = after.dialogOpen && !before.dialogOpen;
       const changed = snapSignature(after) !== snapSignature(before);
       if (fresh.size && depth < MAX_DEPTH) await this.exploreState(after, route, depth + 1, seen, cov, fresh);
@@ -383,7 +407,9 @@ export class Explorer {
     this.started = this.d.now();
     try {
       await this.newErrors(); // baseline: errors from before the run are not blamed on it
-      const first = await this.snapshot();
+      await this.snapshot();
+      await this.handleSignIn();
+      const first = this.current;
       const home = first.route;
       if (first.legacy) this.out.notes.push("The app sent the older text-only snapshot: no refs, hidden controls or dialog data.");
       this.queue.push(home, ...first.routes.filter((r) => r !== home));

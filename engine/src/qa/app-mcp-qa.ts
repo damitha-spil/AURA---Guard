@@ -3,6 +3,7 @@
 // or WebDriver/Selenium MCP), manages declarative Selenium-style test suites & UI selectors,
 // runs step-by-step or autonomous human-like QA journeys, and records defects on failures.
 
+import { isRepeat, isSignInScreen, newRunMemory, remember, waitForSignIn } from "./qa-focus.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -95,7 +96,9 @@ export interface AppQaRunResult {
 }
 
 export interface AppQaProgressEvent {
-  type: "start" | "step" | "done" | "error";
+  /** With type "waiting": what the owner is asked to do; null when the run goes on. */
+  message?: string | null;
+  type: "start" | "step" | "done" | "error" | "waiting";
   index?: number;
   total?: number;
   outcome?: AppQaStepOutcome;
@@ -513,15 +516,19 @@ export interface AutonomousExploreOptions {
  * and risk-ranked controls, monitors console/network diagnostics, captures screenshots,
  * and exports reproducible steps + selectors for one-click regression suite creation.
  */
+/** Steps one autonomous run may take, and clicks on one page before it moves to the next. */
+export const AUTO_MAX_STEPS = 150;
+export const AUTO_ACTIONS_PER_ROUTE = 10;
+
 export async function autonomousAppMcpExplore(
   cfg: GuardConfig,
   opts: AutonomousExploreOptions,
-  deps: { connectFn?: McpConnectFn; onProgress?: (ev: AppQaProgressEvent) => void; signal?: AbortSignal } = {},
+  deps: { connectFn?: McpConnectFn; onProgress?: (ev: AppQaProgressEvent) => void; signal?: AbortSignal; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<AppQaRunResult> {
   const server = listExternalMcpServers(cfg.dataDir).find((s) => s.id === opts.serverId);
   if (!server) throw new Error(`Target MCP server "${opts.serverId}" not found.`);
 
-  const cap = Math.min(25, Math.max(1, opts.maxSteps ?? 8));
+  const cap = Math.min(AUTO_MAX_STEPS, Math.max(1, opts.maxSteps ?? 8));
   const safeMode = opts.safeMode !== false;
   const includeInputs = opts.includeInputs !== false;
   const checkDiagnostics = opts.checkDiagnostics !== false;
@@ -550,6 +557,15 @@ export async function autonomousAppMcpExplore(
   let diagSeq = -1;
 
   deps.onProgress?.({ type: "start", total: cap });
+
+  // One sample per list and one visit per sidebar control across the run; then every page the app names.
+  const memory = newRunMemory();
+  const navTool = server.discoveredTools.find((t) => /^ui_navigate$/i.test(t.name))?.name;
+  const visitedRoutes = new Set<string>();
+  const routeQueue: string[] = [];
+  let onThisRoute = 0;
+  let signInGivenUp = false;
+  const plain = (r: string): string => r.replace(/^#?\/?/, "");
 
   if (checkDiagnostics && diagTool) {
     try {
@@ -649,6 +665,25 @@ export async function autonomousAppMcpExplore(
     const snapText = extractTextFromMcpResult(rawSnap);
     const snap = parseSnapshot(rawSnap);
 
+    if (!signInGivenUp && isSignInScreen(snap)) {
+      const waitStart = Date.now();
+      const got = await waitForSignIn({
+        look: async () => parseSnapshot(await call(snapshotTool, {})),
+        sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
+        check: () => { if (deps.signal?.aborted) throw new RunStopped("user"); },
+        tell: (message) => deps.onProgress?.({ type: "waiting", message }),
+      });
+      if (got === "timeout") {
+        signInGivenUp = true;
+        await call(resolveTargetMcpTool(server.discoveredTools, "press"), { key: "Escape", value: "Escape" }).catch(() => {});
+      }
+      recordOutcome({ stepId: `auto-signin-${outcomes.length + 1}`, action: "snapshot", label: "Sign-in by the owner", toolUsed: snapshotTool, status: got === "cleared" ? "passed" : "skipped", durationMs: Date.now() - waitStart, detail: got === "cleared" ? "The sign-in screen closed. Testing continues." : "Nobody signed in in time. Testing goes on without it." });
+      continue;
+    }
+
+    visitedRoutes.add(plain(snap.route));
+    for (const r of snap.routes) if (!visitedRoutes.has(plain(r)) && !routeQueue.includes(plain(r))) routeQueue.push(plain(r));
+
     if (outcomes.length === 0) {
       recordOutcome({
         stepId: "auto-init-snapshot",
@@ -672,7 +707,8 @@ export async function autonomousAppMcpExplore(
     let step: AppQaStep | null = null;
     let chosenEl: SnapEl | undefined;
 
-    while (plannedQueue.length > 0) {
+    const pageDone = onThisRoute >= AUTO_ACTIONS_PER_ROUTE && navTool !== undefined && routeQueue.some((r) => !visitedRoutes.has(r));
+    while (!pageDone && plannedQueue.length > 0) {
       const cand = plannedQueue.shift()!;
       const candTarget = cand.target ?? "";
       const key = `${snap.route}#${cand.action}:${candTarget}`;
@@ -706,7 +742,7 @@ export async function autonomousAppMcpExplore(
           if (isPassword(el)) return false;
           if (!includeInputs && isTextInput(el)) return false;
           const k = `${snap.route}#${elKey(el)}`;
-          if (visitedKeys.has(k)) return false;
+          if (visitedKeys.has(k) || isRepeat(el, memory)) return false;
           if (safeMode && isSkippedInSafeMode(el, list)) return false;
           return true;
         })
@@ -720,8 +756,21 @@ export async function autonomousAppMcpExplore(
           return 0;
         });
 
-      chosenEl = candidates[0];
-      if (!chosenEl) break;
+      chosenEl = pageDone ? undefined : candidates[0];
+      if (!chosenEl) {
+        // Nothing left to try here: open the next page, such as the settings sections.
+        const next = navTool ? routeQueue.find((r) => !visitedRoutes.has(r)) : undefined;
+        if (!next) break;
+        visitedRoutes.add(next);
+        onThisRoute = 0;
+        const navStart = Date.now();
+        const nav = await call(navTool!, { target: next, value: next, url: next }).catch((e) => ({ isError: true, content: [{ text: (e as Error).message }] }));
+        const bad = (nav as { isError?: boolean }).isError === true;
+        recordOutcome({ stepId: `auto-${outcomes.length + 1}`, action: "navigate", label: `Open ${next}`, toolUsed: navTool!, target: next, status: bad ? "failed" : "passed", durationMs: Date.now() - navStart, detail: extractTextFromMcpResult(nav).slice(0, 180) }, { id: `step-${generatedSteps.length + 1}`, action: "navigate", label: `Open ${next}`, target: next });
+        continue;
+      }
+      remember(chosenEl, memory);
+      onThisRoute++;
 
       visitedKeys.add(`${snap.route}#${elKey(chosenEl)}`);
       const sel = selectorFor(chosenEl);

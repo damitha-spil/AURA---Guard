@@ -21,6 +21,8 @@ export interface FqView {
   phases: FqPhase[]; running: string | null; plan: { id: string; title: string }[];
   actions: FqAction[]; failures: FqFailure[]; routes: FqRoute[];
   result?: FqResult;
+  /** Set while the run waits for the owner, for example to sign in. */
+  waiting?: string | null;
 }
 
 const MAX_LIVE_ACTIONS = 300;
@@ -42,6 +44,8 @@ export function applyFullQaEvent(v: FqView, ev: Record<string, unknown>): FqView
     }
     case "action":
       return { ...v, actions: [...v.actions, ev["action"] as FqAction].slice(-MAX_LIVE_ACTIONS) };
+    case "waiting":
+      return { ...v, waiting: typeof ev["message"] === "string" ? ev["message"] : null };
     case "failure":
       return { ...v, failures: [...v.failures, ev["failure"] as FqFailure] };
     case "route": {
