@@ -266,13 +266,11 @@ export function ReoBot3D({
     );
 
     const screenBezelMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: 0x040712,
-        roughness: 0.1,
-        metalness: 0.08,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 0.35,
+      new THREE.MeshStandardMaterial({
+        color: 0x050811,
+        roughness: 0.78,
+        metalness: 0.0,
+        envMapIntensity: 0.06,
       }),
     );
 
@@ -450,12 +448,12 @@ export function ReoBot3D({
       const hintX = gazeHintRef.current;
       const hasHint = Math.abs(hintX) > 0.05;
       const desiredX = hasHint ? hintX : pointerNormX;
-      const desiredY = typingRef.current ? 0.4 : hasHint ? 0.25 : pointerNormY;
+      const desiredY = typingRef.current ? 0.58 : hasHint ? 0.25 : pointerNormY;
 
       return {
-        yaw: clamp(desiredX * 0.36, -0.38, 0.38),
-        pitch: clamp(desiredY * 0.22, -0.24, 0.26),
-        roll: clamp(-desiredX * 0.08, -0.09, 0.09),
+        yaw: clamp(desiredX * 0.4, -0.42, 0.42),
+        pitch: clamp(desiredY * 0.26, -0.24, 0.3),
+        roll: clamp(-desiredX * 0.09, -0.1, 0.1),
         eyeX: clamp(desiredX, -1, 1),
         eyeY: clamp(desiredY, -1, 1),
       };
@@ -464,17 +462,18 @@ export function ReoBot3D({
     const applyAndRender = (dt: number, snap: boolean): boolean => {
       const m = moodRef.current;
       const isContinuous = !reducedMotion && (floatingRef.current || m === "thinking" || m === "happy");
+      const shouldBob = !reducedMotion && (floatingRef.current || m === "happy");
       if (isContinuous && !snap) {
         actTime += dt;
       }
 
       const target = getTargets(m, isContinuous);
-      const targetPosY = !isContinuous
+      const targetPosY = !shouldBob
         ? -0.02
         : m === "happy"
-          ? -0.02 + Math.abs(Math.sin(actTime * 3.8)) * 0.09
-          : -0.02 + Math.sin(actTime * 2.6) * 0.11;
-      const targetBankZ = !isContinuous ? 0 : Math.sin(actTime * 1.7) * 0.07;
+          ? -0.02 + Math.abs(Math.sin(actTime * 3.8)) * 0.07
+          : -0.02 + Math.sin(actTime * 2.6) * 0.1;
+      const targetBankZ = !shouldBob ? 0 : Math.sin(actTime * 1.7) * 0.05;
 
       if (snap) {
         currentYaw = target.yaw;

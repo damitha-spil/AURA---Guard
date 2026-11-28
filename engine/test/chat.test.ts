@@ -168,7 +168,7 @@ test("no sources outside Notes only: general questions still reach the model, wi
   const sys = seen!.system.join("\n");
   assert.match(sys, /No project source matched/);
   assert.match(sys, /SPIL REO running on Test plan \(m1\)/, "the model is told its product and backend");
-  assert.match(sys, /plain text only/i);
+  assert.match(sys, /structured Markdown|No raw HTML/i);
 });
 
 test("chit-chat and attachment questions do not retrieve project sources", async () => {
