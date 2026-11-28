@@ -5,6 +5,7 @@ import { composioExecuteAction, composioListConnections } from "../plugins/compo
 import { callExternalMcpTool } from "../plugins/mcp-hub.ts";
 import { buildNotebookLmSourcePack, syncSnapshotToNotebookLm } from "../plugins/notebooklm.ts";
 import { buildRepomixAiBundle, syncSnapshotToKnowledgeProvider } from "../plugins/knowledge-providers.ts";
+import { autonomousAppMcpExplore, runAppMcpQaSuite } from "../qa/app-mcp-qa.ts";
 import { askRepoLibrary, compareRepoBranches, scanRepoBranchToLibrary } from "../library/repo-library.ts";
 import { apiHurlRunner, apiSchemathesisFuzz, qaK6SmokeLoad } from "../qa/api_and_load.ts";
 import { secDependencyCves, secGitleaksHistory, secNucleiLocal, secSemgrepScan } from "../qa/devsecops_suite.ts";
@@ -178,6 +179,17 @@ export async function executeReoTool(
         ...(compareBranch ? { compareBranch } : {}),
       });
     }
+    case "qa_app_mcp_run_suite":
+      return runAppMcpQaSuite(cfg, {
+        ...(str(args["suiteId"]) ? { suiteId: str(args["suiteId"]) } : {}),
+        recordDefects: bool(args["recordDefects"]) !== false,
+      });
+    case "qa_app_mcp_autonomous_explore":
+      return autonomousAppMcpExplore(cfg, {
+        serverId: str(args["serverId"]) ?? "",
+        ...(str(args["goal"]) ? { goal: str(args["goal"]) } : {}),
+        ...(num(args["maxSteps"]) !== undefined ? { maxSteps: num(args["maxSteps"]) } : {}),
+      });
     default:
       if (toolId.startsWith("mcp__")) {
         const rest = toolId.slice("mcp__".length);

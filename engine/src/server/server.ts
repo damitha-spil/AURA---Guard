@@ -145,6 +145,14 @@ import {
   syncSnapshotToKnowledgeProvider,
 } from "../plugins/knowledge-providers.ts";
 import type { KnowledgeAuthHeader } from "../plugins/knowledge-providers.ts";
+import {
+  autonomousAppMcpExplore,
+  deleteAppQaSuite,
+  listAppQaSuites,
+  runAppMcpQaSuite,
+  upsertAppQaSuite,
+} from "../qa/app-mcp-qa.ts";
+import type { AppQaStep } from "../qa/app-mcp-qa.ts";
 import { validateApiKey } from "../brain/keystore.ts";
 import { addFollowup, addTask, isItemId, listFollowups, listTasks, updateFollowup, updateTask } from "../followups/store.ts";
 import { getStepList, isStepListId, listStepLists, replayStepList, saveStepList, stepsFromRun } from "../steps/store.ts";
@@ -2096,6 +2104,120 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const type = ext.endsWith(".jpg") || ext.endsWith(".jpeg") ? "image/jpeg" : ext.endsWith(".webp") ? "image/webp" : "image/png";
       res.writeHead(200, { "Content-Type": type });
       return void res.end(readFileSync(hit));
+    }
+
+    if (path === "/api/qa/app-mcp/suites" && method === "GET") {
+      return json(res, 200, {
+        suites: listAppQaSuites(dcfg.dataDir),
+        servers: listExternalMcpServers(dcfg.dataDir),
+      });
+    }
+
+    if (path === "/api/qa/app-mcp/suites" && method === "POST") {
+      const body = await readJson(req);
+      try {
+        const suite = upsertAppQaSuite(dcfg.dataDir, {
+          ...(typeof body["id"] === "string" ? { id: body["id"] } : {}),
+          name: typeof body["name"] === "string" ? body["name"] : "",
+          ...(typeof body["description"] === "string" ? { description: body["description"] } : {}),
+          serverId: typeof body["serverId"] === "string" ? body["serverId"] : "",
+          ...(typeof body["appUrl"] === "string" ? { appUrl: body["appUrl"] } : {}),
+          ...(body["selectors"] && typeof body["selectors"] === "object" && !Array.isArray(body["selectors"])
+            ? { selectors: body["selectors"] as Record<string, string> }
+            : {}),
+          steps: Array.isArray(body["steps"]) ? (body["steps"] as AppQaStep[]) : [],
+        });
+        return json(res, 201, { ok: true, suite });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Invalid QA suite.");
+      }
+    }
+
+    const appQaDelMatch = /^\/api\/qa\/app-mcp\/suites\/([a-z0-9_-]+)$/.exec(path);
+    if (appQaDelMatch && method === "DELETE") {
+      if (!deleteAppQaSuite(dcfg.dataDir, appQaDelMatch[1]!)) throw new HttpError(404, "QA suite not found.");
+      return json(res, 200, { ok: true });
+    }
+
+    if (path === "/api/qa/app-mcp/connect" && method === "POST") {
+      const body = await readJson(req);
+      const name = typeof body["name"] === "string" ? body["name"].trim() : "Target App MCP";
+      const transport = body["transport"] === "http" || body["transport"] === "sse" ? body["transport"] : "http";
+      const url = typeof body["url"] === "string" ? body["url"].trim() : undefined;
+      const command = typeof body["command"] === "string" ? body["command"].trim() : undefined;
+      const args = Array.isArray(body["args"]) ? body["args"].map(String) : undefined;
+      try {
+        const saved = upsertExternalMcpServer(dcfg.dataDir, {
+          ...(typeof body["id"] === "string" ? { id: body["id"] } : {}),
+          name,
+          transport,
+          ...(url ? { url } : {}),
+          ...(command ? { command } : {}),
+          ...(args ? { args } : {}),
+          enabled: true,
+        });
+        const probed = await probeExternalMcpServer(dcfg.dataDir, saved.id);
+        return json(res, 200, { ok: true, server: probed });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not connect to target app MCP server.");
+      }
+    }
+
+    if (path === "/api/qa/app-mcp/run" && method === "POST") {
+      const body = await readJson(req);
+      const suiteId = typeof body["suiteId"] === "string" ? body["suiteId"].trim() : undefined;
+      const inlineSuite = body["suite"] && typeof body["suite"] === "object"
+        ? (body["suite"] as { name: string; serverId: string; selectors?: Record<string, string>; steps: AppQaStep[] })
+        : undefined;
+      const runInput = {
+        ...(suiteId ? { suiteId } : {}),
+        ...(inlineSuite ? { suite: { ...inlineSuite, description: "", selectors: inlineSuite.selectors ?? {} } } : {}),
+      };
+      if (body["stream"] === false) {
+        try {
+          return json(res, 200, await runAppMcpQaSuite(dcfg, runInput));
+        } catch (e) {
+          throw new HttpError(400, e instanceof Error ? e.message : "QA suite run failed.");
+        }
+      }
+      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+      try {
+        await runAppMcpQaSuite(
+          dcfg,
+          runInput,
+          { onProgress: (ev) => res.write(JSON.stringify(ev) + "\n") },
+        );
+      } catch (e) {
+        res.write(JSON.stringify({ type: "error", error: e instanceof Error ? e.message : "QA suite run failed." }) + "\n");
+      }
+      return void res.end();
+    }
+
+    if (path === "/api/qa/app-mcp/autonomous" && method === "POST") {
+      const body = await readJson(req);
+      const serverId = typeof body["serverId"] === "string" ? body["serverId"].trim() : "";
+      const goal = typeof body["goal"] === "string" ? body["goal"].trim() : undefined;
+      const maxSteps = typeof body["maxSteps"] === "number" ? body["maxSteps"] : undefined;
+      const useModel = body["useModel"] === true;
+      if (!serverId) throw new HttpError(400, "serverId is required.");
+      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+      try {
+        const brain = useModel ? createBrain(dcfg) : null;
+        await autonomousAppMcpExplore(
+          dcfg,
+          {
+            serverId,
+            ...(goal ? { goal } : {}),
+            ...(maxSteps ? { maxSteps } : {}),
+            useModel,
+            ...(brain ? { completeFn: brain.complete } : {}),
+          },
+          { onProgress: (ev) => res.write(JSON.stringify(ev) + "\n") },
+        );
+      } catch (e) {
+        res.write(JSON.stringify({ type: "error", error: e instanceof Error ? e.message : "Autonomous QA failed." }) + "\n");
+      }
+      return void res.end();
     }
 
     throw new HttpError(404, "Not found.");

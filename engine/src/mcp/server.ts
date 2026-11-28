@@ -574,6 +574,15 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
     compareBranch: z.string().optional(),
     bundleOnly: z.boolean().optional(),
   });
+  registerReo("qa_app_mcp_run_suite", "Run a saved Selenium-style UI test suite against a connected Target App MCP server.", {
+    suiteId: z.string(),
+    recordDefects: z.boolean().optional(),
+  });
+  registerReo("qa_app_mcp_autonomous_explore", "Inspect a running Target App MCP server snapshot and autonomously click/verify UI controls like a human tester.", {
+    serverId: z.string(),
+    goal: z.string().optional(),
+    maxSteps: z.number().int().min(1).max(10).optional(),
+  });
 
   return server;
 }
