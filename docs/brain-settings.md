@@ -1,25 +1,25 @@
 # Model and API key settings
 
-Guard can choose its model and keep an Anthropic API key without hand-editing files.
+SPIL REO supports official subscription CLIs (`antigravity-cli`, `claude-cli`, `opencode-cli`), Anthropic API (`anthropic-api`), and **15 HTTPS OpenAI-compatible API providers** (`openai-api`, `gemini-api`, `openrouter-api`, `deepseek-api`, `mistral-api`, `groq-api`, `xai-api`, `zai-api`, `perplexity-api`, `together-api`, `fireworks-api`, `cerebras-api`, `huggingface-api`, `nvidia-api`, `ollama-cloud-api`) without hand-editing files.
 
 ## Where each value comes from
 
 For every value, the first of these that is set wins:
 
-1. Environment: `QSB_<NAME>`, then `AURA_GUARD_<NAME>` (`BRAIN`, `MODEL` for the API model, `CLI_MODEL` for the plan model). The key is `ANTHROPIC_API_KEY`.
-2. `data/settings.json` (this machine, written by the screen or `brain backend` / `brain model`).
+1. Environment: `QSB_<NAME>`, then `AURA_GUARD_<NAME>` (`BRAIN`, `MODEL` for the API model, `CLI_MODEL` for the plan model). Keys use each provider's env var (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`, `ZAI_API_KEY`, `PERPLEXITY_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY`, `HF_TOKEN`, `NVIDIA_API_KEY`, `OLLAMA_API_KEY`).
+2. `data/settings.json` (this machine, written by **Settings -> Providers** or `brain backend` / `brain model`).
 3. `guard.config.local.json`, the `brain` section.
-4. Built-in default: backend `auto`, model `claude-sonnet-5-5` (API) or `sonnet` (plan).
+4. Built-in default: backend `auto` (tries `anthropic-api`, `claude-cli`, `antigravity-cli`), model `claude-sonnet-5-5` (API) or `sonnet` / `gemini-4-neon-medium` (CLI plan).
 
-`data/settings.json` holds only `{ "version": 1, "brain": { "backend", "models" } }`. It never holds the key. The previous file is kept as `settings.json.bak`. Settings are per machine.
+`data/settings.json` holds provider settings and selected models cleanly per machine (`settings.json.bak` keeps the prior copy). It never stores plaintext API keys.
 
 ## The model list
 
-`roles/models.json` lists the models the picker offers (id, label, plain note, which backend). Model ids change, so edit that file when they do. A custom id is allowed if it uses only letters, digits and `. _ : -`, is at most 80 characters and starts with a letter or digit.
+`roles/models.json` lists built-in models (plus live `GET <base>/models` discovery for configured OpenAI-compatible providers in `engine/src/brain/providers.ts`). Custom model ids are validated against `MODEL_ID_RE` (letters, digits, and `. _ : / -`, up to 120 characters, starting with a letter or digit).
 
-## The API key
+## The API key (and connector tokens)
 
-The key is stored encrypted, never in a plain file.
+API keys and external connector tokens (Composio, n8n, Google NotebookLM, Open Notebook, AnythingLLM, Dify, RAGFlow, Obsidian Local REST, Outline, and custom bridges) are stored encrypted, never in plaintext config files:
 
 - **Windows:** DPAPI (`CurrentUser` scope) through PowerShell. The key goes to PowerShell on stdin; the encrypted text is saved in `data/secrets/anthropic.key.dpapi`. It is decrypted for each request and not kept.
 - **macOS / Linux:** `security` or `secret-tool`, only if installed, with the key on stdin. Otherwise Guard says to use the `ANTHROPIC_API_KEY` environment variable. (Written to the tools' documented behaviour; not run on those systems.)

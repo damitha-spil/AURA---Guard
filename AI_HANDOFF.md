@@ -6,6 +6,34 @@
 
 ---
 
+## Community AI Knowledge & Model Providers Ecosystem (2026-11-28)
+
+- **What changed:**
+  - `engine/src/brain/providers.ts`: Added 7 HTTPS OpenAI-compatible community AI providers (`perplexity-api`, `together-api`, `fireworks-api`, `cerebras-api`, `huggingface-api`, `nvidia-api`, `ollama-cloud-api`) to `OPENAI_COMPAT`, automatically exposed in model settings and `AddProviderDialog`.
+  - `engine/src/plugins/knowledge-providers.ts`: Built Community Knowledge & RAG Provider Hub (`COMMUNITY_KNOWLEDGE_PROVIDERS`) cataloging `Google NotebookLM`, `Open Notebook (OSS)`, `AnythingLLM`, `Dify Knowledge Base`, `RAGFlow Engine`, `Obsidian Local REST API`, `Outline / Team Wiki`, `Repomix / AI Context Bundle` (`buildRepomixAiBundle`), plus user-defined custom HTTP/Webhook bridges (`addCustomKnowledgeProvider`, `removeCustomKnowledgeProvider`) with encrypted keys (`createKeyStore`), URL validation, and secret masking (`maskOutgoing`/`maskDeep`).
+  - `engine/src/server/server.ts`, `engine/src/tools/registry.ts`, `engine/src/tools/execute.ts`, `engine/src/mcp/server.ts`: Added `/api/knowledge-providers*` routes (`GET`, `/custom`, `/:id/config`, `/:id/key`, `/:id/export-bundle`, `/:id/sync`) and `knowledge_provider_sync` (`49` tools on `dev`/`qa` MCP scopes).
+  - `web/src/components/app/connector-icons.tsx`, `web/src/views/PluginsView.tsx`, `web/src/views/RepoLibraryView.tsx`: Added custom brand SVG icons (`open-notebook`, `anythingllm`, `dify`, `ragflow`, `obsidian-rest`, `outline`, `repomix-bundle`), 4 community MCP presets (`Context7 Docs MCP`, `Repomix MCP`, `Memory Graph MCP`, `Sequential Thinking`), a searchable/filterable **Knowledge Hub** directory with plain-English "Best for" explanations and custom tool linker, and direct **Repomix Bundle** / multi-provider **Sync** controls inside **Repo Library**.
+  - `engine/test/repo-library.test.ts` & `engine/test/mcp.test.ts`: Added Repomix bundle, Obsidian Local REST PUT sync, and custom webhook provider lifecycle tests; updated MCP `dev`/`qa` tool count assertion to `49`.
+  - `src-tauri/build.rs` & rebuilt `src-tauri/target/debug/spil-reo-desktop.exe`: Added `cargo:rerun-if-changed` directives for `icons/icon.ico`/`icons/icon.png`, stopped locking instance (PID 3620), rebuilt `.exe` embedding the orange bot-face icon, and updated documentation (`README.md`, `ARCHITECTURE.md`, `STATUS.md`, `AGENTS.md`, `SPIL_REO_BLUEPRINT.md`, `docs/README.md`, `docs/brain-settings.md`).
+- **Checks:** `npx.cmd tsc -p engine --noEmit` (exit 0), `node --experimental-strip-types --test engine/test/repo-library.test.ts engine/test/mcp.test.ts engine/test/connectors.test.ts engine/test/brain-providers.test.ts engine/test/brain-settings-api.test.ts` (`24/24` passed), `npm.cmd run web:build` (`tsc -b && vite build`, 2599 modules, exit 0), `cargo build --manifest-path src-tauri/Cargo.toml` (exit 0), `git diff --check` (exit 0).
+- **Not verified:** Live network sync against external community hosts (`anythingllm`, `open-notebook`, `dify`, `obsidian-rest`, or newly added HTTPS model endpoints) in a browser session.
+
+---
+
+## Repo Knowledge Library & Google NotebookLM Connector (2026-11-28)
+
+- **What changed:**
+  - `engine/src/library/repo-library.ts`: Read-only multi-branch scanner (`scanRepoBranchToLibrary`, `listRepoLibrarySnapshots`, `getRepoLibrarySnapshot`, `deleteRepoLibrarySnapshot`, `compareRepoBranches`, `askRepoLibrary`) reading git objects via `git ls-tree`/`git show`/`git log`/`git diff` (never switches checkout) and indexing Markdown docs, code files, functions/classes/methods/routes symbols, features, and commits per branch with secret masking (`maskOutgoing`/`maskDeep`).
+  - `engine/src/plugins/notebooklm.ts` & `engine/src/plugins/store.ts`: Added `notebooklm` plugin id + Google NotebookLM connector (`getNotebookLmStatus`, `notebookLmKeyStore`, `validateNotebookLmEndpoint`, `buildNotebookLmSourcePack`, `syncSnapshotToNotebookLm`).
+  - `engine/src/tools/registry.ts`, `engine/src/tools/execute.ts`, `engine/src/mcp/server.ts`: Registered `repo_library_scan`, `repo_library_query`, `repo_branch_delta`, and `notebooklm_sync` (`48` tools on `dev`/`qa` MCP scopes; `support` stays `2`).
+  - `engine/src/server/server.ts`: Added `/api/repo-library`, `/api/repo-library/scan` (NDJSON streaming progress), `/api/repo-library/diff`, `/api/repo-library/ask`, `/api/repo-library/export-notebooklm`, `/api/repo-library/:id`, and `/api/notebooklm/*` routes.
+  - `web/src/views/RepoLibraryView.tsx`, `web/src/views/ReposView.tsx`, `web/src/views/PluginsView.tsx`, `web/src/components/app/connector-icons.tsx`, `web/src/App.tsx`: Built NotebookLM-style 3-pane **Repo Library** page (`Studio Guide`, `Ask Notebook` with clickable citations, `Features & Routes`, `Functions & Symbols`, `Commits`, `Branch Delta` compare, and Source Reader), added branch-switch detection + 1-click scan/open in `ReposView`, and added `NotebookLmLogo` + **Google NotebookLM** tab in `PluginsView`.
+  - `engine/test/repo-library.test.ts` & `engine/test/mcp.test.ts`: Added read-only multi-branch scan, delta diff, grounded + AI Q&A, NotebookLM source pack & bridge sync tests, and updated MCP `dev`/`qa` tool count to `48`.
+- **Checks:** `npx.cmd tsc -p engine --noEmit` (exit 0), `node --experimental-strip-types --test engine/test/repo-library.test.ts engine/test/mcp.test.ts engine/test/connectors.test.ts` (`8/8` passed), `npm.cmd run web:build` (`tsc -b && vite build`, 2599 modules, exit 0), `git diff --check` (exit 0). Earlier `engine/test/web-safety.test.ts` passed 3/4 checks; the static regex check flagged pre-existing comment text in untouched `web/src/components/app/safe-text.tsx`.
+- **Not verified:** Live runtime API calls against a hosted NotebookLM Enterprise endpoint or visual browser rendering in live UI.
+
+---
+
 ## Live Composio & External MCP Server Hub Connectors (2026-11-28)
 
 - **What changed:**

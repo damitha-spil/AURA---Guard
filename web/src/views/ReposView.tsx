@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, Check, ChevronRight, ChevronsUpDown, Code, FolderGit2, FolderOpen, GitBranch, GitPullRequest, Plus, RefreshCw, SearchCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, ChevronRight, ChevronsUpDown, Code, FolderGit2, FolderOpen, GitBranch, GitPullRequest, Plus, RefreshCw, SearchCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -24,7 +24,7 @@ import { ProofPanel } from "@/components/app/proof-panel";
 import { ReportViews } from "@/components/app/report-view";
 import { EmptyState, Page, PageHeader, TableSkeleton } from "@/components/app/page";
 import { PullList, PullSheet, SourceErrors } from "@/components/app/pull-list";
-import { apiDelete, apiGet, apiPost } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
 import { useDiffPrefs } from "@/lib/diff-prefs";
 import { ago, type Pull, type PullsReply } from "@/lib/pulls";
 import { WORKTREE, byWhoActs, refLabel, type Branch, type Commit, type Repo, type RepoDiff, type Review } from "@/lib/repos";
@@ -226,7 +226,17 @@ function RepoPulls({ repoId, onOpenPulls }: { repoId: string; onOpenPulls: (repo
   );
 }
 
-function Detail({ repo, onBack, onOpenPulls }: { repo: Repo; onBack: () => void; onOpenPulls: (repoId: string) => void }) {
+function Detail({
+  repo,
+  onBack,
+  onOpenPulls,
+  onOpenLibrary,
+}: {
+  repo: Repo;
+  onBack: () => void;
+  onOpenPulls: (repoId: string) => void;
+  onOpenLibrary?: (repoId: string, branch?: string) => void;
+}) {
   const [reload, setReload] = React.useState(0);
   const [base, setBase] = React.useState(repo.branch ?? "HEAD");
   const [head, setHead] = React.useState(WORKTREE);
@@ -243,6 +253,60 @@ function Detail({ repo, onBack, onOpenPulls }: { repo: Repo; onBack: () => void;
     reload,
   );
   const list = branches.data?.branches ?? [];
+  const targetLibBranch = head === WORKTREE ? (branches.data?.current ?? repo.branch ?? base) : head;
+  const [libSnapshots, setLibSnapshots] = React.useState<Array<{ id: string; repoId: string; branch: string; fileCount: number; symbolCount: number; docCount: number; scannedAt: string }>>([]);
+  const [scanningLib, setScanningLib] = React.useState(false);
+  const [scanLibPct, setScanLibPct] = React.useState(0);
+  const [scanLibDetail, setScanLibDetail] = React.useState("");
+  const [switchedFrom, setSwitchedFrom] = React.useState<string | null>(null);
+  const prevBranchRef = React.useRef<string>(targetLibBranch);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    apiGet<{ snapshots: Array<{ id: string; repoId: string; branch: string; fileCount: number; symbolCount: number; docCount: number; scannedAt: string }> }>("/api/repo-library").then((r) => {
+      if (!cancelled && r.ok && Array.isArray(r.data.snapshots)) setLibSnapshots(r.data.snapshots);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo.id, reload]);
+
+  React.useEffect(() => {
+    if (prevBranchRef.current && targetLibBranch && prevBranchRef.current !== targetLibBranch) {
+      setSwitchedFrom(prevBranchRef.current);
+    }
+    prevBranchRef.current = targetLibBranch;
+  }, [targetLibBranch]);
+
+  const activeLibSnap = libSnapshots.find((s) => s.repoId === repo.id && s.branch === targetLibBranch);
+
+  async function scanSelectedBranchToLibrary() {
+    setScanningLib(true);
+    setScanLibPct(5);
+    setScanLibDetail(`Scanning ${repo.id}@${targetLibBranch}...`);
+    let doneSnap = false;
+    try {
+      await streamNdjson("/api/repo-library/scan", { repoId: repo.id, branch: targetLibBranch }, (ev) => {
+        if (ev["type"] === "progress") {
+          if (typeof ev["pct"] === "number") setScanLibPct(ev["pct"]);
+          if (typeof ev["detail"] === "string") setScanLibDetail(ev["detail"]);
+        } else if (ev["type"] === "done") {
+          doneSnap = true;
+          setScanLibPct(100);
+          setSwitchedFrom(null);
+        } else if (ev["type"] === "error") {
+          toast.error(String(ev["error"] || ev["message"] || "Could not scan branch."));
+        }
+      });
+      if (doneSnap) {
+        toast.success(`Saved ${repo.id}@${targetLibBranch} into Repo Knowledge Library.`);
+        const r = await apiGet<{ snapshots: Array<{ id: string; repoId: string; branch: string; fileCount: number; symbolCount: number; docCount: number; scannedAt: string }> }>("/api/repo-library");
+        if (r.ok && Array.isArray(r.data.snapshots)) setLibSnapshots(r.data.snapshots);
+      }
+    } finally {
+      setScanningLib(false);
+    }
+  }
 
   async function openIn(app: "vscode" | "explorer") {
     const r = await apiPost(api(repo.id, "/open"), { app });
@@ -285,6 +349,49 @@ function Detail({ repo, onBack, onOpenPulls }: { repo: Repo; onBack: () => void;
         </p>
       )}
       <p className="text-muted-foreground text-xs">Choosing a branch here only changes what is shown. REO does not switch your checkout.</p>
+
+      <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <BookOpen className="size-4 text-primary" />
+            <span className="font-medium">Repo Knowledge Library:</span>
+            <Badge variant="outline" className="font-mono">{targetLibBranch}</Badge>
+            {activeLibSnap ? (
+              <span className="text-muted-foreground">
+                Indexed ({activeLibSnap.fileCount} files · {activeLibSnap.symbolCount} symbols · {activeLibSnap.docCount} docs)
+              </span>
+            ) : (
+              <span className="text-muted-foreground">Not scanned for this branch yet</span>
+            )}
+            {switchedFrom && (
+              <Badge variant="secondary" className="text-[11px]">
+                Switched from {switchedFrom} → {targetLibBranch}
+              </Badge>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant={activeLibSnap ? "outline" : "default"} onClick={() => void scanSelectedBranchToLibrary()} disabled={scanningLib}>
+              <RefreshCw className={scanningLib ? "animate-spin" : ""} />
+              {scanningLib ? "Scanning..." : activeLibSnap ? "Refresh Library Snapshot" : "Scan Branch to Library"}
+            </Button>
+            {onOpenLibrary && (
+              <Button type="button" size="sm" variant="outline" onClick={() => onOpenLibrary(repo.id, targetLibBranch)}>
+                <BookOpen />
+                Open in Repo Library
+              </Button>
+            )}
+          </div>
+        </div>
+        {scanningLib && (
+          <div className="space-y-1">
+            <div className="text-muted-foreground flex items-center justify-between text-[11px]">
+              <span>{scanLibDetail}</span>
+              <span>{scanLibPct}%</span>
+            </div>
+            <progress max={100} value={scanLibPct} aria-label="Branch knowledge scan progress" className="h-1.5 w-full overflow-hidden rounded-full" />
+          </div>
+        )}
+      </div>
 
       <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
         <TabsList>
@@ -332,7 +439,13 @@ function Detail({ repo, onBack, onOpenPulls }: { repo: Repo; onBack: () => void;
   );
 }
 
-export function ReposView({ onOpenPulls }: { onOpenPulls: (repoId: string) => void }) {
+export function ReposView({
+  onOpenPulls,
+  onOpenLibrary,
+}: {
+  onOpenPulls: (repoId: string) => void;
+  onOpenLibrary?: (repoId: string, branch?: string) => void;
+}) {
   const [reload, setReload] = React.useState(0);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
@@ -348,7 +461,7 @@ export function ReposView({ onOpenPulls }: { onOpenPulls: (repoId: string) => vo
     again();
   }
 
-  if (repo) return <Detail key={repo.id} repo={repo} onBack={() => setSelected(null)} onOpenPulls={onOpenPulls} />;
+  if (repo) return <Detail key={repo.id} repo={repo} onBack={() => setSelected(null)} onOpenPulls={onOpenPulls} onOpenLibrary={onOpenLibrary} />;
 
   return (
     <Page>

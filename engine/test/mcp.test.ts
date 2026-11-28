@@ -29,7 +29,7 @@ test("tool lists per scope", async () => {
   const names = async (s: Scope) => (await (await connect(seed(), s)).listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(await names("support"), ["get_doc", "search_knowledge"]);
   const dev = await names("dev");
-  assert.equal(dev.length, 44);
+  assert.equal(dev.length, 49);
   assert.ok(dev.includes("get_blast_radius"));
   assert.ok(dev.includes("pr_readiness_report"));
   assert.ok(dev.includes("advise_architecture"));
@@ -65,6 +65,11 @@ test("tool lists per scope", async () => {
   assert.ok(dev.includes("composio_list_connections"));
   assert.ok(dev.includes("composio_execute_action"));
   assert.ok(dev.includes("mcp_hub_call_tool"));
+  assert.ok(dev.includes("repo_library_scan"));
+  assert.ok(dev.includes("repo_library_query"));
+  assert.ok(dev.includes("repo_branch_delta"));
+  assert.ok(dev.includes("notebooklm_sync"));
+  assert.ok(dev.includes("knowledge_provider_sync"));
   assert.deepEqual(await names("qa"), dev);
 });
 

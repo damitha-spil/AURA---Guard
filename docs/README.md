@@ -7,9 +7,9 @@ Central directory of architecture, design, planning, and technical reference doc
 | Document | Purpose |
 |---|---|
 | [README.md](../README.md) | Quick start, desktop/web run commands, tech stack overview, Claude Code plugin setup |
-| [ARCHITECTURE.md](../ARCHITECTURE.md) | System layers, memory model, masking gate, multi-provider brain, React/Tauri frontend, QA Harness |
+| [ARCHITECTURE.md](../ARCHITECTURE.md) | System layers, Repo Knowledge Library, memory model, masking gate, multi-provider brain, React/Tauri frontend, QA Harness |
 | [STATUS.md](../STATUS.md) | Current implementation status and built architecture summary |
-| [SPIL_REO_BLUEPRINT.md](../SPIL_REO_BLUEPRINT.md) | Multi-agent REO orchestrator, defect store, plugins, and platform blueprint |
+| [SPIL_REO_BLUEPRINT.md](../SPIL_REO_BLUEPRINT.md) | Multi-agent REO orchestrator (12 specialists + swarm), defect store, plugins, Knowledge Hub, and platform blueprint |
 | [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) | Phased build roadmap and verification gates |
 | [THINKING.md](../THINKING.md) | Design rationale, trade-offs, and ideas kept or dropped |
 | [AGENTS.md](../AGENTS.md) | Engineering rules, repo safety boundaries, TypeScript/test/cargo checks |
@@ -20,7 +20,7 @@ Central directory of architecture, design, planning, and technical reference doc
 
 | Document | Topic |
 |---|---|
-| [brain-settings.md](brain-settings.md) | Multi-backend model settings, CLI subscription backends, and encrypted OS key storage |
+| [brain-settings.md](brain-settings.md) | Multi-backend model settings (CLI subscriptions + 15 HTTPS OpenAI-compat & Anthropic API providers), encrypted OS key storage |
 | [qa-agent.md](qa-agent.md) | QA sub-agent targeting, risk analysis, test cases, and evidence collection |
 | [qa-tool-research.md](qa-tool-research.md) | Research notes on QA/UIA/CUA automation tooling |
 | [qa-tool-summary.md](qa-tool-summary.md) | Summary of QA tooling choices and safety tiers |

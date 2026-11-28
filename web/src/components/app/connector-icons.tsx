@@ -75,6 +75,27 @@ export function AzureDevOpsLogo({ className = "size-5" }: IconProps) {
   );
 }
 
+export function NotebookLmLogo({ className = "size-5" }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="2" y="2" width="20" height="20" rx="6" className="fill-amber-500/15 stroke-amber-500" strokeWidth="1.6" />
+      <path
+        d="M6.8 16.2C6.8 11.4 9.6 8.5 12.2 8.5C14.8 8.5 17.2 10.7 17.2 14.4"
+        className="stroke-amber-500"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path
+        d="M9.4 16.2C9.4 13.1 10.8 11.4 12.2 11.4C13.6 11.4 14.8 12.6 14.8 14.8"
+        className="stroke-orange-500"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <circle cx="12.2" cy="15.8" r="1.4" className="fill-amber-500" />
+    </svg>
+  );
+}
+
 export function AppBrandIcon({ id, className = "size-4" }: { id: string; className?: string }) {
   switch (id.toLowerCase()) {
     case "composio":
@@ -89,6 +110,58 @@ export function AppBrandIcon({ id, className = "size-4" }: { id: string; classNa
       return <GitHubLogo className={className} />;
     case "azure-devops":
       return <AzureDevOpsLogo className={className} />;
+    case "notebooklm":
+      return <NotebookLmLogo className={className} />;
+    case "open-notebook":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-orange-500/15 stroke-orange-500" strokeWidth="1.6" />
+          <path d="M7.5 8H16.5V16.5L12 14L7.5 16.5V8Z" className="stroke-orange-500" strokeWidth="1.7" strokeLinejoin="round" />
+        </svg>
+      );
+    case "anythingllm":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-cyan-500/15 stroke-cyan-500" strokeWidth="1.6" />
+          <circle cx="9.5" cy="10.5" r="2.3" className="stroke-cyan-500" strokeWidth="1.6" />
+          <circle cx="14.8" cy="13.8" r="2.3" className="stroke-sky-400" strokeWidth="1.6" />
+        </svg>
+      );
+    case "dify":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-blue-600/15 stroke-blue-500" strokeWidth="1.6" />
+          <path d="M8.5 7.5H12.5C15 7.5 16.5 9.2 16.5 12C16.5 14.8 15 16.5 12.5 16.5H8.5V7.5Z" className="stroke-blue-500" strokeWidth="1.8" />
+        </svg>
+      );
+    case "ragflow":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-teal-500/15 stroke-teal-500" strokeWidth="1.6" />
+          <path d="M7 9.5H17M7 12.5H14M7 15.5H11" className="stroke-teal-500" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case "obsidian-rest":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-purple-500/15 stroke-purple-500" strokeWidth="1.6" />
+          <path d="M12 5.8L16.8 10.5L14.5 18.2H9.5L7.2 10.5L12 5.8Z" className="fill-purple-500/30 stroke-purple-500" strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+      );
+    case "outline":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-indigo-500/15 stroke-indigo-500" strokeWidth="1.6" />
+          <rect x="7" y="7" width="10" height="10" rx="2.5" className="stroke-indigo-500" strokeWidth="1.7" />
+        </svg>
+      );
+    case "repomix-bundle":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-lime-500/15 stroke-lime-600 dark:stroke-lime-400" strokeWidth="1.6" />
+          <path d="M8.5 8.5L12 6.5L15.5 8.5V15.5L12 17.5L8.5 15.5V8.5Z" className="stroke-lime-600 dark:stroke-lime-400" strokeWidth="1.6" strokeLinejoin="round" />
+        </svg>
+      );
     case "jira":
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
