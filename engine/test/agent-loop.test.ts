@@ -126,7 +126,7 @@ test("role passes run one after another inside the same budget, are labelled hon
   const r = await runAgent(input, deps({ complete: script(replies, seen) }));
   assert.match(seen[1]!.system.join("\n"), /role pass of SPIL REO/);
   assert.match(seen[1]!.system.join("\n"), /same language model/);
-  assert.ok(seen[2]!.user.includes("Finding of Security Agent (a role pass of the selected model)"));
+  assert.ok(seen[2]!.user.includes("Finding of Cyber Security Agent (a role pass of the selected model)"));
   assert.match(r.text, new RegExp(`${MAX_SUB_AGENTS} role passes? of the same model`));
   assert.ok(seen.some((q) => /At most 5 role passes/.test(q.user)));
 });

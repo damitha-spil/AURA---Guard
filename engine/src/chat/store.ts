@@ -28,6 +28,8 @@ export interface StoredMessage {
   trace?: Step[];
   /** The structured result of a sub-agent (the QA agent), masked and capped, so it survives a reload. */
   qa?: unknown;
+  /** The result of a Full QA run (compacted, masked); the full one is saved under data/qa/full. */
+  fullQa?: unknown;
   /** Files sent with this message (metadata only; the files are in data/attachments). */
   attachments?: StoredAttachment[];
   /** A question the QA agent asked, with its answer chips. */
@@ -177,7 +179,7 @@ export class ChatStore {
   }
 
   /** Appends a message (masked) and keeps the title in step with the first question. */
-  append(id: string, m: { role: "user" | "assistant"; text: string; sources?: ChatSource[]; error?: boolean; trace?: Step[]; qa?: unknown; needsInput?: StoredMessage["needsInput"]; attachments?: StoredAttachment[]; created?: CreatedItem[]; mission?: string }): Chat | null {
+  append(id: string, m: { role: "user" | "assistant"; text: string; sources?: ChatSource[]; error?: boolean; trace?: Step[]; qa?: unknown; fullQa?: unknown; needsInput?: StoredMessage["needsInput"]; attachments?: StoredAttachment[]; created?: CreatedItem[]; mission?: string }): Chat | null {
     const chat = this.get(id);
     if (!chat) return null;
     const text = maskForStorage(m.text);
@@ -195,6 +197,10 @@ export class ChatStore {
     if (m.qa !== undefined) {
       const safe = maskDeep(m.qa);
       if (JSON.stringify(safe).length <= MAX_STORED_AGENT_CHARS) msg.qa = safe;
+    }
+    if (m.fullQa !== undefined) {
+      const safe = maskDeep(m.fullQa);
+      if (JSON.stringify(safe).length <= MAX_STORED_AGENT_CHARS) msg.fullQa = safe;
     }
     if (m.needsInput) msg.needsInput = maskDeep(m.needsInput);
     if (m.created?.length) msg.created = m.created.slice(0, 10).map((c) => ({ kind: c.kind, id: c.id, label: maskForStorage(c.label).slice(0, 80) }));

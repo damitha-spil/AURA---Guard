@@ -6,6 +6,36 @@
 
 ---
 
+## Checks fixed before first push, 2026-11-29 (Claude, main session)
+
+- Updated stale tests: the security agent is now "Cyber Security Agent"; the blocked-secret test now runs in agent and non-agent mode and checks the saved chat. Reworded a comment in `safe-text.tsx` that tripped `web-safety`. The fake AWS-style key in `full-qa-readonly.test.ts` is built at run time. Fixed two test type errors. CUA skills no longer say to run `cua-driver serve`.
+- **Open:** Cua client has not been checked against cua-driver 0.68.0 results; native dialogs, file pickers, title bar and resize are not driven; installed build is not self-contained; no live Full QA run.
+
+---
+
+## QA tool setup for every developer, 2026-11-29 (Claude, main session)
+
+- **What:** added `scripts/qa-setup.ps1`, pinned `scripts/qa-tools.json`, `docs/qa-setup.md`, `npm run qa:setup`. Ran the script on this PC.
+- **Checks:** installed and version-checked gitleaks 8.30.1, hurl 8.1.0, k6 2.4.0, semgrep 1.187.0, schemathesis 4.34.4, nuclei 3.11.1, osv-scanner 2.7.1, msedgedriver 158.0.4370.45, cua-driver 0.68.0. `cua-driver doctor` ok; telemetry disabled; autostart not registered. First run failed on a wrong TLS type name (fixed). It also reported npm packages missing because selenium-webdriver and axe-core were not yet in package.json.
+- **Not verified:** setup on a second, clean PC; Full QA using these tools. Full QA code is still in progress. Not committed.
+
+---
+
+## Full QA run, modern layers, tool setup (2026-11-29)
+
+- **Owner decision (ADR `docs/adr/002-full-qa-real-clicks.md`):** Full QA clicks every control it finds in the named loopback dev app. `safety.ts` matching only orders (ordinary, risky, run-ending last) and flags; each risky click is listed. Models get no click tool; nothing added to `agent-loop.ts`; `AGENTS.md` has one added sentence.
+- **Engine:** `engine/src/chat/full-qa-intent.ts` (pure detector); `engine/src/qa/full-qa.ts` (`runFullAppQa`, 11 phases, one run at a time), `full-qa-types.ts` (snapshot parser for structured and old text format, risk classifier), `full-qa-bridge.ts` (one masked MCP connection, Stop-in-app via `structuredContent.cancelled`), `full-qa-explore.ts` (state-graph walk, hidden controls, diagnostics, flake retry, run-ending last), `full-qa-layers.ts` (readiness list, Playwright widths, CDP deep checks, WebDriver, Cua, seeded monkey with shrinking), `full-qa-store.ts` (`data/qa/full/<runId>/result.json` + `report.md`, strict id), `selector-heal.ts`. `app-mcp-qa.ts`: thrown steps now file a defect, flaky status, healed selectors reported (suite not rewritten), shared connection and Stop; autonomous explore orders by risk. `plugins/mcp-hub.ts` exports `defaultConnect`. `harness_api.ts` `safeQaScreenshotPath` also serves `<dataDir>/qa/full/<runId>/shots/*`.
+- **Chat route:** `server.ts` checks `detectFullQa` before `decideRoute` (skipped for mode ask, files, missions), takes the HeavyLock, streams `{type:"fullqa",event}`, stores a compacted result in `fullQa` on the message; `GET /api/qa/full`, `/api/qa/full/:id`.
+- **Web:** `components/app/full-qa-card.tsx`, `lib/full-qa.ts`, wired in `WorkspaceView.tsx` (live and stored); QA Lab "Full QA (real clicks) in chat" button opens the chat with the request (the run starts when it is sent). `web-safety.test.ts` now allows the card's single `<img src>` (same-origin artifact path).
+- **Tools/setup:** `npm` deps pinned `selenium-webdriver@4.54.0`, `axe-core@4.14.1` (lockfiles changed). `scripts/qa-setup.ps1` got `-Json`, `-Only`, npm only in a checkout; `scripts/qa-tools.json` got `catalog`. `engine/src/health/tools.ts`, `GET /api/health/tools`, `POST /api/health/setup`; web `tool-setup.tsx`, `views/HealthView.tsx` (sidebar "Health"), first-run consent window in `App.tsx`.
+- **Tests:** `engine/test/full-qa.test.ts`, `full-qa-server.test.ts`, `health-tools.test.ts` (mocked; nothing installed or run for real).
+- **Checks:** see the final report of this session; failures in `agent-loop.test.ts` (role passes), `server-stream.test.ts` (blocked secret) and `web-safety.test.ts` (safe-text `dangerouslySetInnerHTML`) were reproduced on an untouched `git archive HEAD` copy, so they pre-exist.
+- **Packaging, honestly:** `src-tauri/tauri.conf.json` has `bundle.active=false` (no installer is built) and `src-tauri/src/main.rs` starts `node bin/aura-guard.mjs ui` from PATH, finding the repo by walking up from the exe. An installed build on a clean PC is NOT self-contained today (needs Node, repo files, node_modules, web/dist). Not changed: bundling Node and the engine needs a Tauri bundle build and test that this PC cannot run safely.
+- **Not verified at runtime:** everything against a real app, WebView2, CDP, msedgedriver, Cua, axe in a live page, the setup script's installs, the card visually (light/dark, keyboard).
+- **Next:** try on a throwaway dev app with the new Aura MCP tools; decide on packaging.
+
+---
+
 ## Target App MCP & Selenium QA + Generative UI Workspace (2026-11-29)
 
 - **What changed:**

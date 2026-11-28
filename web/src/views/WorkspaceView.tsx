@@ -35,6 +35,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AssistantAvatar, BrandAvatar } from "@/components/app/brand";
+import { FullQaCard } from "@/components/app/full-qa-card";
+import { applyFullQaEvent, emptyView, viewFromResult } from "@/lib/full-qa";
+import type { FqResult, FqView } from "@/lib/full-qa";
 
 const ReoBot3D = React.lazy(() => import("@/components/app/reo-bot-3d"));
 import { Badge } from "@/components/ui/badge";
@@ -101,6 +104,8 @@ interface ChatMsg {
   approvals?: ApprovalInfo[];
   /** Items REO created in its own data for this reply. */
   created?: CreatedInfo[];
+  /** Full QA card: live state, or the stored result of a finished run (after a reload). */
+  fullQa?: FqView | FqResult;
   /** Marks the reply of a run started in this window, so updates reach only that bubble. */
   run?: number;
 }
@@ -603,6 +608,7 @@ export function WorkspaceView({
       let output = "";
       let streamed = "";
       let approvals: ApprovalInfo[] = [];
+      let fqView: FqView | undefined;
 
       if (runner) {
         let finished = false;
@@ -634,6 +640,9 @@ export function WorkspaceView({
               // Answer text as the model writes it (only when the backend can stream; others send it whole).
               streamed += ev.text;
               reply({ text: streamed, pending: true, streaming: true, approvals: [...approvals], work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
+            } else if (ev.type === "fullqa" && ev.event && typeof ev.event === "object") {
+              fqView = applyFullQaEvent(fqView ?? emptyView(), ev.event as Record<string, unknown>);
+              reply({ text: "", pending: true, streaming: true, fullQa: fqView });
             } else if (ev.type === "approval" && ev.approval && typeof ev.approval === "object") {
               approvals = upsertById(approvals, ev.approval as ApprovalInfo);
               reply({ text: streamed || "Working...", pending: true, streaming: streamed !== "", approvals: [...approvals], work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
@@ -652,6 +661,7 @@ export function WorkspaceView({
                 text: String(ev.text || ""),
                 sources: Array.isArray(ev.sources) ? (ev.sources as ChatMsg["sources"]) : [],
                 ...(approvals.length ? { approvals } : {}),
+                ...(fqView?.result ? { fullQa: fqView } : {}),
                 ...(Array.isArray(ev.created) && ev.created.length ? { created: ev.created as CreatedInfo[] } : {}),
                 work: work.length ? { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: work } : undefined,
               });
@@ -1403,7 +1413,15 @@ export function WorkspaceView({
                           }}
                         />
                       )}
-                      {(!m.swarm || m.text) && (
+                      {m.fullQa && (
+                        <FullQaCard
+                          view={"phases" in m.fullQa && "plan" in m.fullQa ? (m.fullQa as FqView) : viewFromResult(m.fullQa as FqResult)}
+                          running={Boolean(m.pending)}
+                          onStop={() => abortRef.current?.abort()}
+                          onRerun={(app) => runPrompt(`do full QA test on ${app}`)}
+                        />
+                      )}
+                      {(!m.swarm || m.text) && !(m.fullQa && m.pending) && (
                         <div
                           className={cn(
                             "text-sm leading-relaxed break-words",

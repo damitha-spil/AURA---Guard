@@ -19,7 +19,8 @@
     "ui": "npm run web:build && node bin/aura-guard.mjs ui",
     "web:build": "npm --prefix web run build",
     "desktop": "npm run web:build && cargo tauri dev",
-    "desktop:build": "npm run web:build && cargo tauri build"
+    "desktop:build": "npm run web:build && cargo tauri build",
+    "qa:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qa-setup.ps1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
@@ -28,6 +29,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "axe-core": "4.14.1",
+    "selenium-webdriver": "4.54.0",
     "unpdf": "^2.2.3",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"

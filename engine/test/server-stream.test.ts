@@ -97,24 +97,28 @@ test("plain JSON ask is unchanged when no ndjson Accept header is sent", async (
   }
 });
 
-test("ndjson ask: a blocked secret gives an error event, nothing is sent, and the secret is not stored", async () => {
-  let sent = 0;
-  const s = await start({ complete: async (req) => { maskAll([...req.system, req.user]); sent++; return { text: "x", usage }; } });
-  try {
-    const id = await s.chat();
-    const r = await s.post(`/api/chats/${id}/ask`, { question: `ERP create ${fakeSecret()}` }, { Accept: NDJSON });
-    const ev = events(r.body);
-    const last = ev[ev.length - 1]!;
-    assert.equal(last.type, "error");
-    assert.equal(last.kind, "blocked");
-    assert.match(last.message, /secret/);
-    assert.ok(ev.some((e) => e.step?.id === "model" && e.step.status === "error"));
-    assert.equal(sent, 0);
-    assert.ok(!r.body.includes(fakeSecret()));
-  } finally {
-    await s.stop();
-  }
-});
+for (const agent of [true, false]) {
+  test(`ndjson ask (agent ${agent}): a blocked secret gives an error event, nothing is sent, and the secret is not stored`, async () => {
+    let sent = 0;
+    const s = await start({ complete: async (req) => { maskAll([...req.system, req.user]); sent++; return { text: "x", usage }; } });
+    try {
+      const id = await s.chat();
+      const r = await s.post(`/api/chats/${id}/ask`, { question: `ERP create ${fakeSecret()}`, agent }, { Accept: NDJSON });
+      const ev = events(r.body);
+      const last = ev[ev.length - 1]!;
+      assert.equal(last.type, "error");
+      assert.equal(last.kind, "blocked");
+      assert.match(last.message, /secret/);
+      assert.ok(ev.some((e) => e.step?.status === "error"));
+      assert.equal(sent, 0);
+      assert.ok(!r.body.includes(fakeSecret()));
+      const saved = await http(s.port, { path: `/api/chats/${id}`, headers: s.auth });
+      assert.ok(!saved.body.includes(fakeSecret()), "not stored in the chat");
+    } finally {
+      await s.stop();
+    }
+  });
+}
 
 test("notes only: retrieval is limited to vault notes; the default is unchanged", async () => {
   const seen: string[] = [];

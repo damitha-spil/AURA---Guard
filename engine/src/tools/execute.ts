@@ -6,6 +6,7 @@ import { callExternalMcpTool } from "../plugins/mcp-hub.ts";
 import { buildNotebookLmSourcePack, syncSnapshotToNotebookLm } from "../plugins/notebooklm.ts";
 import { buildRepomixAiBundle, syncSnapshotToKnowledgeProvider } from "../plugins/knowledge-providers.ts";
 import { autonomousAppMcpExplore, runAppMcpQaSuite } from "../qa/app-mcp-qa.ts";
+import { fullQaRunReport, fullQaRunStatus } from "../qa/full-qa-readonly.ts";
 import { askRepoLibrary, compareRepoBranches, scanRepoBranchToLibrary } from "../library/repo-library.ts";
 import { apiHurlRunner, apiSchemathesisFuzz, qaK6SmokeLoad } from "../qa/api_and_load.ts";
 import { secDependencyCves, secGitleaksHistory, secNucleiLocal, secSemgrepScan } from "../qa/devsecops_suite.ts";
@@ -184,6 +185,10 @@ export async function executeReoTool(
         ...(str(args["suiteId"]) ? { suiteId: str(args["suiteId"]) } : {}),
         recordDefects: bool(args["recordDefects"]) !== false,
       });
+    case "qa_full_run_status":
+      return fullQaRunStatus(cfg.dataDir);
+    case "qa_full_run_report":
+      return fullQaRunReport(cfg.dataDir, args["runId"]);
     case "qa_app_mcp_autonomous_explore":
       return autonomousAppMcpExplore(cfg, {
         serverId: str(args["serverId"]) ?? "",

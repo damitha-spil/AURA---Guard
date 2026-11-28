@@ -90,6 +90,8 @@ const UsageView = React.lazy(() => import("@/views/UsageView").then((m) => ({ de
 const PullsView = React.lazy(() => import("@/views/PullsView").then((m) => ({ default: m.PullsView })));
 const ReposView = React.lazy(() => import("@/views/ReposView").then((m) => ({ default: m.ReposView })));
 const RepoLibraryView = React.lazy(() => import("@/views/RepoLibraryView").then((m) => ({ default: m.RepoLibraryView })));
+const HealthView = React.lazy(() => import("@/views/HealthView").then((m) => ({ default: m.HealthView })));
+const FirstRunSetup = React.lazy(() => import("@/components/app/tool-setup").then((m) => ({ default: m.FirstRunSetup })));
 const SettingsView = React.lazy(() => import("@/views/SettingsView").then((m) => ({ default: m.SettingsView })));
 
 const NAV_ITEMS = [
@@ -97,6 +99,7 @@ const NAV_ITEMS = [
   { id: "home", label: "Overview", icon: LayoutDashboard },
   { id: "activity", label: "Activity", icon: Activity },
   { id: "qa", label: "QA Lab", icon: FlaskConical },
+  { id: "health", label: "Health", icon: Activity },
   { id: "runs", label: "QA Runs", icon: History },
   { id: "defects", label: "Defects", icon: Bug },
   { id: "followups", label: "Follow-ups", icon: ListTodo },
@@ -115,7 +118,7 @@ const NAV_ITEMS = [
 type NavId = (typeof NAV_ITEMS)[number]["id"];
 
 /** The only pages in the sidebar. Settings sits at the bottom of it. */
-const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "defects", "pulls", "repos", "repo-library"];
+const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "repos", "repo-library"];
 
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
@@ -477,7 +480,8 @@ export function App() {
                   <HomeView onOpenWorkspace={launchWorkspace} onOpenView={(v) => goTo(v as ViewId)} />
                 )}
                 {view === "activity" && <ActivityView onOpenView={(v) => goTo(v as ViewId)} />}
-                {view === "qa" && <QaLabView />}
+                {view === "qa" && <QaLabView onFullQa={(p) => launchWorkspace(p)} />}
+                {view === "health" && <HealthView />}
                 {view === "runs" && <RunsView />}
                 {view === "defects" && <DefectsView />}
                 {view === "followups" && <FollowupsView />}
@@ -607,6 +611,7 @@ export function App() {
         </SheetContent>
       </Sheet>
 
+      <React.Suspense fallback={null}><FirstRunSetup /></React.Suspense>
       <Toaster theme={scheme === "light dark" ? "system" : scheme} />
     </TooltipProvider>
     </MotionConfig>

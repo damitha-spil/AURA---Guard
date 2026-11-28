@@ -24,7 +24,7 @@ Do not commit or push unless the owner asks.
   size caps, cancellable). Only the allow-listed READ-ONLY tools in `engine/src/chat/agent-loop.ts` exist:
   search notes, read a note, list/read/find files (secret files refused, values redacted), git log/branches/diff
   (hardened runner), web search/fetch (only when Web search is on), defects, QA runs, health, pull request list.
-  There is no write, shell, git write, PR comment, ERP, desktop-click or notification tool. Adding one needs the
+  There is no write, shell, git write, PR comment, ERP, desktop-click or notification tool. (The owner-requested Full QA run, ADR-002, is started by REO code from an explicit request, never by a model.) Adding one needs the
   owner's separate decision and an ADR. "Sub-agents" are role passes of the same selected model, run one after
   another, never separate programs.
 - Guard **suggests**. It never commits, merges or writes to an ERP.

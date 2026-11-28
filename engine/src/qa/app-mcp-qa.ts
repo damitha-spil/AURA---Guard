@@ -11,6 +11,11 @@ import { upsertDefect } from "../defects/store.ts";
 import { maskOutgoing } from "../mask/mask.ts";
 import { callExternalMcpTool, listExternalMcpServers } from "../plugins/mcp-hub.ts";
 import type { McpConnectFn } from "../plugins/mcp-hub.ts";
+import { RunStopped } from "./full-qa-bridge.ts";
+import { classifyRisk, parseSnapshot, RISK_RANK } from "./full-qa-types.ts";
+import type { SnapEl } from "./full-qa-types.ts";
+import { loadForbidden } from "./safety.ts";
+import { healSelector } from "./selector-heal.ts";
 import { maskDeep } from "./safe-out.ts";
 import type { GuardConfig } from "../types.ts";
 
@@ -59,7 +64,10 @@ export interface AppQaStepOutcome {
   label: string;
   toolUsed: string;
   target?: string;
-  status: "passed" | "failed" | "skipped";
+  /** "flaky": failed once and passed on retry. It is not counted as passed. */
+  status: "passed" | "failed" | "skipped" | "flaky";
+  /** The saved selector no longer matched and exactly one similar control did. The suite is not rewritten. */
+  healed?: { from: string; to: string };
   durationMs: number;
   detail: string;
   output?: unknown;
@@ -213,6 +221,14 @@ function extractTextFromMcpResult(res: unknown): string {
   return JSON.stringify(res);
 }
 
+export interface AppQaDeps {
+  connectFn?: McpConnectFn;
+  onProgress?: (ev: AppQaProgressEvent) => void;
+  /** An open connection to reuse. Without it each step connects on its own. */
+  call?: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
+  signal?: AbortSignal;
+}
+
 /** Runs a Selenium-style human QA test suite against a connected Target App MCP server. */
 export async function runAppMcpQaSuite(
   cfg: GuardConfig,
@@ -221,7 +237,7 @@ export async function runAppMcpQaSuite(
     suite?: Omit<AppQaSuite, "id" | "createdAt" | "updatedAt"> & { id?: string };
     recordDefects?: boolean;
   },
-  deps: { connectFn?: McpConnectFn; onProgress?: (ev: AppQaProgressEvent) => void } = {},
+  deps: AppQaDeps = {},
 ): Promise<AppQaRunResult> {
   const suite: AppQaSuite | undefined = opts.suiteId
     ? listAppQaSuites(cfg.dataDir).find((s) => s.id === opts.suiteId)
@@ -252,8 +268,30 @@ export async function runAppMcpQaSuite(
   let failed = 0;
 
   deps.onProgress?.({ type: "start", total: suite.steps.length });
+  const call = deps.call ?? ((tool: string, args: Record<string, unknown>) => callExternalMcpTool(cfg.dataDir, server.id, tool, args, deps.connectFn));
+
+  const fileDefect = (step: AppQaStep, i: number, actual: string): void => {
+    if (opts.recordDefects === false) return;
+    const d = upsertDefect(cfg.dataDir, {
+      title: `[App MCP QA] ${suite.name} failed at "${step.label}"`,
+      appName: server.name,
+      branch: "live-mcp",
+      commitSha: "",
+      testedBy: "REO App MCP QA",
+      assignedTo: "",
+      agentSource: "qa",
+      severity: "high",
+      expected: step.value || `${step.action} succeeds`,
+      actual,
+      codeSuggestion: "",
+      evidencePaths: [],
+      reproSteps: suite.steps.slice(0, i + 1).map((x) => `${x.action} ${x.target ?? ""} ${x.value ?? ""}`.trim()),
+    });
+    defectIds.push(d.id);
+  };
 
   for (let i = 0; i < suite.steps.length; i++) {
+    if (deps.signal?.aborted) throw new RunStopped("user");
     const step = suite.steps[i]!;
     const s0 = Date.now();
     const resolvedTarget = step.target && suite.selectors[step.target] ? suite.selectors[step.target]! : step.target;
@@ -285,77 +323,76 @@ export async function runAppMcpQaSuite(
             ...(step.value !== undefined ? { value: step.value, text: step.value, expected: step.value } : {}),
           };
 
-    try {
-      const res = await callExternalMcpTool(cfg.dataDir, server.id, toolName, args, deps.connectFn);
-      const text = extractTextFromMcpResult(res);
-      let ok = true;
-      let detail = `Executed ${toolName}`;
-
-      if (step.action === "assert_text" && step.value) {
-        if (!text.toLowerCase().includes(step.value.toLowerCase())) {
-          ok = false;
-          detail = `Expected "${step.value}" in target output, got: ${text.slice(0, 180)}`;
-        } else {
-          detail = `Verified text "${step.value}"`;
+    /** One execution of the step. A thrown call is a failed attempt like any other. */
+    const attempt = async (callArgs: Record<string, unknown>): Promise<{ ok: boolean; detail: string; res?: unknown }> => {
+      try {
+        const res = await call(toolName, callArgs);
+        const text = extractTextFromMcpResult(res);
+        if ((res as { isError?: boolean })?.isError) return { ok: false, detail: text.slice(0, 220) || `${toolName} returned an error`, res };
+        if (step.action === "assert_text" && step.value) {
+          return text.toLowerCase().includes(step.value.toLowerCase())
+            ? { ok: true, detail: `Verified text "${step.value}"`, res }
+            : { ok: false, detail: `Expected "${step.value}" in target output, got: ${text.slice(0, 180)}`, res };
         }
-      } else if ((res as { isError?: boolean })?.isError) {
-        ok = false;
-        detail = text.slice(0, 220) || `${toolName} returned an error`;
-      } else if (text) {
-        detail = text.slice(0, 180);
+        return { ok: true, detail: text ? text.slice(0, 180) : `Executed ${toolName}`, res };
+      } catch (e) {
+        if (e instanceof RunStopped) throw e;
+        return { ok: false, detail: e instanceof Error ? e.message : String(e) };
       }
+    };
 
-      const out: AppQaStepOutcome = {
-        stepId: step.id,
-        action: step.action,
-        label: step.label,
-        toolUsed: toolName,
-        ...(resolvedTarget ? { target: resolvedTarget } : {}),
-        status: ok ? "passed" : "failed",
-        durationMs: Date.now() - s0,
-        detail,
-        output: res,
-      };
-      if (ok) passed++;
-      else {
-        failed++;
-        if (opts.recordDefects !== false) {
-          const d = upsertDefect(cfg.dataDir, {
-            title: `[App MCP QA] ${suite.name} failed at "${step.label}"`,
-            appName: server.name,
-            branch: "live-mcp",
-            commitSha: "",
-            testedBy: "REO App MCP QA",
-            assignedTo: "",
-            agentSource: "qa",
-            severity: "high",
-            expected: step.value || `${step.action} succeeds`,
-            actual: detail,
-            codeSuggestion: "",
-            evidencePaths: [],
-            reproSteps: suite.steps.slice(0, i + 1).map((x) => `${x.action} ${x.target ?? ""} ${x.value ?? ""}`.trim()),
-          });
-          defectIds.push(d.id);
+    let got = await attempt(args);
+    let status: AppQaStepOutcome["status"] = got.ok ? "passed" : "failed";
+    let healed: AppQaStepOutcome["healed"];
+    if (!got.ok) {
+      const first = got.detail;
+      // A selector that no longer matches is healed only when exactly one similar control exists.
+      if (resolvedTarget && /not found|no element|no match|stale|unable to find/i.test(first)) {
+        const snapTool = resolveTargetMcpTool(server.discoveredTools, "snapshot");
+        const found: SnapEl | null = await call(snapTool, {}).then((r) => healSelector(resolvedTarget, parseSnapshot(r)), () => null);
+        if (found?.ref) {
+          const healedArgs: Record<string, unknown> = { ...args, ref: found.ref };
+          delete healedArgs["selector"];
+          delete healedArgs["target"];
+          const retry = await attempt(healedArgs);
+          if (retry.ok) {
+            healed = { from: resolvedTarget, to: found.testId ? `[data-testid="${found.testId}"]` : `[aria-label="${found.ariaLabel ?? found.name ?? found.text}"]` };
+            got = { ...retry, detail: `Healed: the saved selector did not match. Suggested edit: use ${healed.to}.` };
+            status = "passed";
+          }
         }
       }
-      outcomes.push(out);
-      deps.onProgress?.({ type: "step", index: i, total: suite.steps.length, outcome: out });
-    } catch (e) {
-      failed++;
-      const msg = e instanceof Error ? e.message : String(e);
-      const out: AppQaStepOutcome = {
-        stepId: step.id,
-        action: step.action,
-        label: step.label,
-        toolUsed: toolName,
-        ...(resolvedTarget ? { target: resolvedTarget } : {}),
-        status: "failed",
-        durationMs: Date.now() - s0,
-        detail: msg,
-      };
-      outcomes.push(out);
-      deps.onProgress?.({ type: "step", index: i, total: suite.steps.length, outcome: out });
+      // Flake check: one retry, except for actions that could write twice.
+      const repeatable = step.action !== "mcp_call" && step.action !== "press" && step.action !== "type" &&
+        (step.action !== "click" || classifyRisk({ tag: "button", text: `${step.label} ${resolvedTarget ?? ""}` }, loadForbidden(cfg.root)).risk === "ordinary");
+      if (status === "failed" && repeatable) {
+        const retry = await attempt(args);
+        if (retry.ok) {
+          status = "flaky";
+          got = { ...retry, detail: `Flaky: failed once, passed on retry. First result: ${first}` };
+        }
+      }
     }
+
+    const out: AppQaStepOutcome = {
+      stepId: step.id,
+      action: step.action,
+      label: step.label,
+      toolUsed: toolName,
+      ...(resolvedTarget ? { target: resolvedTarget } : {}),
+      status,
+      ...(healed ? { healed } : {}),
+      durationMs: Date.now() - s0,
+      detail: got.detail,
+      ...(got.res !== undefined ? { output: got.res } : {}),
+    };
+    if (status === "passed") passed++;
+    else if (status === "failed") {
+      failed++;
+      fileDefect(step, i, got.detail);
+    }
+    outcomes.push(out);
+    deps.onProgress?.({ type: "step", index: i, total: suite.steps.length, outcome: out });
   }
 
   const result: AppQaRunResult = maskDeep({
@@ -363,7 +400,7 @@ export async function runAppMcpQaSuite(
     suiteId: suite.id,
     suiteName: suite.name,
     serverId: server.id,
-    ok: failed === 0,
+    ok: failed === 0 && !outcomes.some((o) => o.status === "flaky"),
     passed,
     failed,
     durationMs: Date.now() - t0,
@@ -417,7 +454,13 @@ export async function autonomousAppMcpExplore(
 
   if (steps.length === 0) {
     // Deterministic fallback: find visible clickable/button testids or labels in snapshot text
-    const testIds = [...new Set([...snapText.matchAll(/data-testid=["']([a-zA-Z0-9_.:-]+)["']/g)].map((m) => m[1]!))].slice(0, cap - 1);
+    // Ordinary controls go first; ones that look like they save, send or end the session go last.
+    const list = loadForbidden(cfg.root);
+    const snap = parseSnapshot(rawSnap);
+    const rank = (tid: string): number => RISK_RANK[classifyRisk(snap.elements.find((e) => e.testId === tid) ?? { tag: "button", testId: tid }, list).risk];
+    const fromText = [...snapText.matchAll(/data-testid=["']([a-zA-Z0-9_.:-]+)["']/g)].map((m) => m[1]!);
+    const structured = snap.legacy ? [] : snap.elements.flatMap((e) => (e.testId && /^[a-zA-Z0-9_.:-]+$/.test(e.testId) ? [e.testId] : []));
+    const testIds = [...new Set([...structured, ...fromText])].sort((a, b) => rank(a) - rank(b)).slice(0, cap - 1);
     steps = testIds.map((tid, idx) => ({
       id: `auto-${idx + 1}`,
       action: "click" as const,

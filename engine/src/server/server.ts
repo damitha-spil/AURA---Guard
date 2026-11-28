@@ -183,6 +183,12 @@ import { recordFeedback } from "../chat/feedback.ts";
 import { isChatId, maskForStorage, WITHHELD } from "../chat/store.ts";
 import { addPrompt, listPrompts, removePrompt } from "../chat/prompts.ts";
 import { decideRoute, lastQaResult, routeQa } from "../chat/qa-route.ts";
+import { detectFullQa } from "../chat/full-qa-intent.ts";
+import { checkTools, runSetup, SetupRefused, validateSetupNames } from "../health/tools.ts";
+import type { HealthToolsDeps } from "../health/tools.ts";
+import { FullQaBusy, runFullAppQa } from "../qa/full-qa.ts";
+import type { FullQaDeps } from "../qa/full-qa.ts";
+import { compactFullQa, fullQaSummary, getFullQaRun, listFullQaRuns } from "../qa/full-qa-store.ts";
 import type { RouteMode } from "../chat/qa-route.ts";
 import { COMMANDS, HeavyLock, loadCommandTable, parseSlash, runMainProcess } from "../chat/commands.ts";
 import type { RunProcess } from "../chat/commands.ts";
@@ -231,6 +237,10 @@ export interface BackendInfo { wanted: string; picked: string | null; label: str
 
 export interface ServerDeps {
   token: string;
+  /** Tool health and setup: tests inject a fake process runner. */
+  healthTools?: HealthToolsDeps;
+  /** Full QA layers: tests inject a fake app connection and fake tools. */
+  fullQa?: FullQaDeps;
   complete: CompleteFn;
   /** Opens the index; null when it does not exist. release() is called when the request is done. */
   openIndex?: () => { db: Db; release: () => void } | null;
@@ -371,6 +381,25 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     if (await prRoutes({ req, res, path, method, cfg })) return;
     // Cheap liveness answer for the app's connection check: no index, files or model.
     if (path === "/api/ping" && method === "GET") return json(res, 200, { ok: true });
+    if (path === "/api/health/tools" && method === "GET") {
+      const recheck = new URL(req.url ?? "/", "http://x").searchParams.get("recheck") === "1";
+      return json(res, 200, await checkTools(dcfg, deps.healthTools ?? {}, recheck));
+    }
+    // Setup runs only from the owner's click in the app. Names must be in the catalog; the script runs with an argument list.
+    if (path === "/api/health/setup" && method === "POST") {
+      const body = await readJson(req);
+      let names: string[];
+      try { names = validateSetupNames(body["tools"], deps.healthTools?.scriptsDir); } catch (e) { throw new HttpError(400, e instanceof SetupRefused ? e.message : "Bad request."); }
+      const live = startStream(res);
+      const ac = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+      try {
+        await runSetup(dcfg, names, live, ac.signal, deps.healthTools ?? {});
+      } catch (e) {
+        live({ type: "error", message: e instanceof SetupRefused ? e.message : "The setup could not finish." });
+      }
+      return void res.end();
+    }
     if (path === "/api/health" && method === "GET") return json(res, 200, await runHealth(dcfg, deps.brain ? { brain: deps.brain } : {}));
     if (path === "/api/usage" && method === "GET") {
       const range = new URL(req.url ?? "/", "http://x").searchParams.get("range") ?? "7d";
@@ -607,6 +636,39 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
           if (i >= 0) trace[i] = step; else trace.push(step);
           live?.({ type: "step", step });
         };
+        // "Do full QA on <app>": an explicit request, routed by plain rules before any model or the diff-based QA agent.
+        // The engine drives the run; no model is given a click tool (docs/adr/002-full-qa-real-clicks.md).
+        const fullQa = !hasFiles && body["mode"] !== "ask" && body["mission"] !== true && body["runJourneys"] !== true ? detectFullQa(question) : null;
+        if (fullQa) {
+          const finish = (text: string, ok: boolean, result?: unknown): void => {
+            const stored = store.append(id, { role: "assistant", text, sources: [], trace, ...(result ? { fullQa: result } : {}), ...(ok ? {} : { error: true }) });
+            if (live) {
+              live({ type: "agent", agent: "qa", label: "Full QA", state: ok ? "done" : "error" });
+              live(ok ? { type: "answer", text, sources: [], chat: stored } : { type: "error", message: text, kind: "qa", chat: stored });
+              return void res.end();
+            }
+            return json(res, 200, { ok, text, sources: [], agent: "full-qa", trace, ...(result ? { fullQa: result } : {}), chat: stored });
+          };
+          if (!lock.tryAcquire("full-qa")) return finish(`/${lock.running ?? "another heavy job"} is still running. Wait for it to finish, then ask again.`, false);
+          live?.({ type: "agent", agent: "qa", label: "Full QA", state: "started" });
+          let text: string;
+          let ok = true;
+          let result: unknown;
+          try {
+            const run = await runFullAppQa(dcfg, {
+              app: fullQa.app, signal: ctrl.signal,
+              onProgress: (event) => live?.({ type: "fullqa", event: event.kind === "done" ? { kind: "done", result: compactFullQa(event.result) } : event }),
+            }, deps.fullQa ?? {});
+            result = compactFullQa(run);
+            text = fullQaSummary(run);
+          } catch (e) {
+            ok = false;
+            text = e instanceof FullQaBusy ? e.message : `Full QA could not finish: ${((e as Error).message ?? "unknown error").split("\n")[0]}`;
+          } finally {
+            lock.release();
+          }
+          return finish(text, ok, result);
+        }
         // QA requests go to the QA sub-agent (deterministic routing, no model call to decide).
         const modeIn = body["mode"] === "qa" || body["mode"] === "ask" ? (body["mode"] as RouteMode) : undefined;
         const runJourneys = body["runJourneys"] === true;
@@ -2094,6 +2156,16 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     if (teamMatch && method === "DELETE") {
       const id = decodeURIComponent(teamMatch[1] || "");
       return json(res, 200, { removed: removeTeamMember(dcfg.dataDir, id) });
+    }
+
+    if (path === "/api/qa/full" && method === "GET") {
+      return json(res, 200, { runs: listFullQaRuns(dcfg.dataDir) });
+    }
+    const fullRun = /^\/api\/qa\/full\/([^/]+)$/.exec(path);
+    if (fullRun && method === "GET") {
+      const run = getFullQaRun(dcfg.dataDir, fullRun[1]!);
+      if (!run) throw new HttpError(404, "No such Full QA run.");
+      return json(res, 200, { run });
     }
 
     if (path === "/api/qa/artifact" && method === "GET") {

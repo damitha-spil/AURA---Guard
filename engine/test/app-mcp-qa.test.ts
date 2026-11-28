@@ -80,6 +80,7 @@ test("Target App MCP Selenium QA runs suites, resolves selectors, and logs defec
       {
         suite: {
           name: "Broken Assertion",
+          description: "",
           serverId: srv.id,
           selectors: {},
           steps: [{ id: "f1", action: "assert_text", label: "Check missing text", value: "NonExistentBanner" }],

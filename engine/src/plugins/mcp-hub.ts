@@ -170,7 +170,7 @@ export function deleteExternalMcpServer(dataDir: string, id: string): boolean {
   return true;
 }
 
-async function defaultConnect(server: ExternalMcpServer): Promise<McpClientLike> {
+export async function defaultConnect(server: ExternalMcpServer): Promise<McpClientLike> {
   const client = new Client({ name: "spil-reo-hub", version: "0.1.0" }, { capabilities: {} });
   let transport;
   if (server.transport === "stdio") {
