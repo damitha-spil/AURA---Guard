@@ -42,7 +42,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChatList, chatTitle, type ChatSummary } from "@/components/app/chat-list";
+import { ExecutionChain } from "@/components/app/execution-chain";
 import { FindBar, Marked } from "@/components/app/chat-find";
+import { SafeText } from "@/components/app/safe-text";
 import { SavedPrompts } from "@/components/app/saved-prompts";
 import { ErrorBoundary } from "@/components/app/error-boundary";
 import { HISTORY_NOTE, MAX_FILES_PER_MESSAGE, MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES, chatMarkdown, formatBytes, legacyAttachments, recallable } from "@/lib/chat";
@@ -878,6 +880,8 @@ export function WorkspaceView({
         ? ("typing" as const)
         : ("idle" as const);
 
+  const typingGaze = input.trim().length > 0 ? Math.min(-0.22, -0.88 + Math.min(input.length, 90) * 0.007) : 0;
+
   const composer = (
     <div className="group/composer relative mx-auto w-full max-w-(--chat-width,48rem)">
       {messages.length > 0 && (
@@ -889,28 +893,28 @@ export function WorkspaceView({
             {busy && (
               <motion.div
                 key="thinking-cloud"
-                initial={{ opacity: 0, scale: 0.75, y: 6 }}
+                initial={{ opacity: 0, scale: 0.85, y: 4 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.75, y: 4 }}
-                transition={{ type: "spring", stiffness: 380, damping: 24 }}
-                className="relative -mt-4 flex items-center gap-1 rounded-2xl border bg-card/95 px-2.5 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur-xs"
+                exit={{ opacity: 0, scale: 0.85, y: 4 }}
+                transition={{ type: "spring", stiffness: 360, damping: 24 }}
+                className="relative -mt-2 flex items-center gap-1 rounded-2xl border bg-card/95 px-2.5 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur-xs"
               >
                 <span>Thinking</span>
                 <span className="inline-flex gap-0.5" aria-hidden="true">
                   <motion.span
-                    animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+                    animate={{ opacity: [0.3, 1, 0.3] }}
                     transition={{ duration: 1.1, repeat: Infinity, delay: 0 }}
                   >
                     ·
                   </motion.span>
                   <motion.span
-                    animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+                    animate={{ opacity: [0.3, 1, 0.3] }}
                     transition={{ duration: 1.1, repeat: Infinity, delay: 0.2 }}
                   >
                     ·
                   </motion.span>
                   <motion.span
-                    animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+                    animate={{ opacity: [0.3, 1, 0.3] }}
                     transition={{ duration: 1.1, repeat: Infinity, delay: 0.4 }}
                   >
                     ·
@@ -923,26 +927,23 @@ export function WorkspaceView({
           </AnimatePresence>
           <motion.div
             animate={
-              botMood === "thinking"
-                ? { y: [-8, -14, -8], rotate: [-2, 2.5, -2], scale: 1.05 }
+              botMood === "typing"
+                ? { y: -2, rotate: -5, scale: 1.05 }
                 : botMood === "happy"
-                  ? { y: [-6, -12, -4], rotate: [0, -4, 3, 0], scale: 1.06 }
-                  : botMood === "typing"
-                    ? { y: 2, rotate: 0, scale: 1 }
-                    : { y: 18, rotate: 0, scale: 0.94 }
+                  ? { y: 4, rotate: [0, -3, 2, 0], scale: 1.03 }
+                  : botMood === "thinking"
+                    ? { y: 8, rotate: 0, scale: 1 }
+                    : { y: 20, rotate: 0, scale: 0.94 }
             }
-            transition={
-              botMood === "thinking"
-                ? { y: { duration: 2.2, repeat: Infinity, ease: "easeInOut" }, rotate: { duration: 2.4, repeat: Infinity, ease: "easeInOut" }, scale: { type: "spring", stiffness: 320, damping: 22 } }
-                : { type: "spring", stiffness: 320, damping: 22 }
-            }
+            transition={{ type: "spring", stiffness: 320, damping: 24 }}
           >
             <ErrorBoundary what="The animation" fallback={null}>
               <React.Suspense fallback={null}>
                 <ReoBot3D
                   active={active && messages.length > 0}
                   typing={input.trim().length > 0}
-                  floating={busy}
+                  gazeX={typingGaze}
+                  floating={false}
                   mood={botMood}
                   compact
                   className="h-20 w-24 sm:h-20 sm:w-24"
@@ -1385,36 +1386,13 @@ export function WorkspaceView({
                 return (
                   <div key={i} className="group flex gap-3">
                     <AssistantAvatar />
-                    <div className="flex min-w-0 flex-1 flex-col gap-2">
-                      {showWork && m.work && m.pending && (
-                        <ul className="text-muted-foreground space-y-1 pl-1 text-xs" aria-live="polite">
-                          {m.work.steps.map((st, k) => (
-                            <li key={k} className="flex items-center justify-between gap-2">
-                              <span className="min-w-0 truncate">{st.label}</span>
-                              <Badge variant={statusVariant(st.status)}>{st.status}</Badge>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {showWork && m.work && !m.pending && (
-                        <Collapsible>
-                          <CollapsibleTrigger asChild>
-                            <Button variant="ghost" size="sm" className="-ml-2 h-7 text-xs">
-                              <ChevronDown />
-                              Worked for {m.work.secs}s · {m.work.steps.length} step{m.work.steps.length === 1 ? "" : "s"}
-                            </Button>
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <ul className="text-muted-foreground space-y-1 pl-2 text-xs">
-                              {m.work.steps.map((s, k) => (
-                                <li key={k} className="flex items-center justify-between gap-2">
-                                  <span className="min-w-0 truncate">{s.label}</span>
-                                  <Badge variant={statusVariant(s.status)}>{s.status}</Badge>
-                                </li>
-                              ))}
-                            </ul>
-                          </CollapsibleContent>
-                        </Collapsible>
+                    <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+                      {showWork && m.work && (
+                        <ExecutionChain
+                          steps={m.work.steps}
+                          secs={m.work.secs}
+                          pending={Boolean(m.pending)}
+                        />
                       )}
                       {m.swarm && (
                         <AgentSwarm
@@ -1428,11 +1406,15 @@ export function WorkspaceView({
                       {(!m.swarm || m.text) && (
                         <div
                           className={cn(
-                            "text-sm leading-relaxed break-words whitespace-pre-wrap",
+                            "text-sm leading-relaxed break-words",
                             m.error && "border-destructive text-destructive rounded-2xl border p-3",
                           )}
                         >
-                          {m.pending && !m.streaming ? <Skeleton className="h-4 w-40" /> : <Marked text={m.text} query={findOpen ? findQuery : ""} />}
+                          {m.pending && !m.streaming ? (
+                            <Skeleton className="h-4 w-40" />
+                          ) : (
+                            <SafeText text={m.text} query={findOpen ? findQuery : ""} />
+                          )}
                         </div>
                       )}
                       {m.approvals?.map((a) => (

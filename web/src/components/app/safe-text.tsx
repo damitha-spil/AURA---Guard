@@ -3,10 +3,12 @@
 // are shown as plain text with a Copy button; nothing here can navigate. Cards are drawn from validated,
 // capped data; an invalid card is shown as plain text.
 import * as React from "react";
-import { Check, Copy, TriangleAlert, X, Info } from "lucide-react";
+import { Check, Copy, TriangleAlert, X, Info, Sparkles } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
+import { Marked } from "@/components/app/chat-find";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { cn } from "@/lib/utils";
 import { layoutDiagram, parseBlocks } from "@/lib/safe-text";
@@ -21,15 +23,15 @@ async function copyText(text: string, what: string): Promise<void> {
   }
 }
 
-function Inlines({ items }: { items: Inline[] }) {
+function Inlines({ items, query = "" }: { items: Inline[]; query?: string }) {
   return (
     <>
       {items.map((n, i) => {
         switch (n.t) {
-          case "text": return <React.Fragment key={i}>{n.s}</React.Fragment>;
-          case "b": return <strong key={i}><Inlines items={n.c} /></strong>;
-          case "i": return <em key={i}><Inlines items={n.c} /></em>;
-          case "code": return <code key={i} className="bg-muted rounded px-1 py-0.5 font-mono text-[0.85em]">{n.s}</code>;
+          case "text": return <React.Fragment key={i}>{query ? <Marked text={n.s} query={query} /> : n.s}</React.Fragment>;
+          case "b": return <strong key={i} className="font-semibold text-foreground"><Inlines items={n.c} query={query} /></strong>;
+          case "i": return <em key={i}><Inlines items={n.c} query={query} /></em>;
+          case "code": return <code key={i} className="bg-muted text-foreground rounded-md border px-1.5 py-0.5 font-mono text-[0.84em]">{n.s}</code>;
           case "link":
             return (
               <span key={i}>
@@ -112,10 +114,8 @@ function CardView({ card }: { card: Card }) {
       const pct = Math.min(100, Math.round((card.value / card.max) * 100));
       return (
         <div className={shell} role="group" aria-label={card.label}>
-          <div className="mb-1 flex justify-between text-xs"><span>{card.label}</span><span>{card.value} / {card.max} ({pct}%)</span></div>
-          <div className="bg-muted h-2 overflow-hidden rounded-full" role="progressbar" aria-valuenow={card.value} aria-valuemin={0} aria-valuemax={card.max}>
-            <div className="bg-primary h-full" style={{ width: `${pct}%` }} />
-          </div>
+          <div className="mb-1.5 flex justify-between text-xs font-medium"><span>{card.label}</span><span>{card.value} / {card.max} ({pct}%)</span></div>
+          <progress max={card.max} value={card.value} aria-label={card.label} className="h-2 w-full overflow-hidden rounded-full" />
         </div>
       );
     }
@@ -161,22 +161,86 @@ function CardView({ card }: { card: Card }) {
         </div>
       );
     }
+    case "metrics":
+      return (
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {card.items.map((it, i) => (
+            <div key={i} className="bg-card/80 rounded-2xl border p-3">
+              <div className="text-muted-foreground text-xs">{it.label}</div>
+              <div className="mt-0.5 text-lg font-semibold tracking-tight">{it.value}</div>
+              {it.hint && <div className="text-muted-foreground mt-0.5 text-[11px]">{it.hint}</div>}
+            </div>
+          ))}
+        </div>
+      );
+    case "callout":
+      return (
+        <div
+          className={cn(
+            "rounded-2xl border p-3.5 text-sm",
+            card.tone === "success"
+              ? "border-emerald-500/30 bg-emerald-500/5"
+              : card.tone === "warn"
+                ? "border-amber-500/30 bg-amber-500/5"
+                : "border-primary/25 bg-primary/5",
+          )}
+        >
+          <div className="mb-1 flex items-center gap-2 font-semibold">
+            <Sparkles className="size-4 text-primary" />
+            <span>{card.title}</span>
+          </div>
+          <p className="text-muted-foreground text-xs leading-relaxed whitespace-pre-wrap">{card.body}</p>
+        </div>
+      );
   }
 }
 
-function BlockView({ b }: { b: Block }) {
+function BlockView({ b, query = "" }: { b: Block; query?: string }) {
   switch (b.t) {
-    case "p": return <p className="whitespace-pre-wrap"><Inlines items={b.c} /></p>;
-    case "h": return <p className={cn("font-semibold", b.level === 1 ? "text-base" : "text-sm")} role="heading" aria-level={b.level + 2}><Inlines items={b.c} /></p>;
-    case "ul": return <ul className="list-disc space-y-0.5 pl-5">{b.items.map((it, i) => <li key={i}><Inlines items={it} /></li>)}</ul>;
-    case "ol": return <ol className="list-decimal space-y-0.5 pl-5">{b.items.map((it, i) => <li key={i}><Inlines items={it} /></li>)}</ol>;
+    case "p": return <p className="leading-relaxed whitespace-pre-wrap"><Inlines items={b.c} query={query} /></p>;
+    case "h":
+      return (
+        <p
+          className={cn(
+            "mt-2 font-semibold tracking-tight text-foreground",
+            b.level === 1
+              ? "border-b pb-1 text-base"
+              : b.level === 2
+                ? "border-b/50 border-b pb-0.5 text-[15px]"
+                : "text-sm",
+          )}
+          role="heading"
+          aria-level={b.level + 2}
+        >
+          <Inlines items={b.c} query={query} />
+        </p>
+      );
+    case "quote":
+      return (
+        <blockquote
+          className={cn(
+            "space-y-1 rounded-r-xl border-l-2 px-3 py-2 text-xs leading-relaxed",
+            b.tone === "warn"
+              ? "border-amber-500 bg-amber-500/5"
+              : b.tone === "tip"
+                ? "border-emerald-500 bg-emerald-500/5"
+                : "border-primary/60 bg-muted/40",
+          )}
+        >
+          {b.lines.map((ln, i) => <p key={i}><Inlines items={ln} query={query} /></p>)}
+        </blockquote>
+      );
+    case "hr":
+      return <Separator className="my-1" />;
+    case "ul": return <ul className="list-disc space-y-1.5 pl-5 leading-relaxed">{b.items.map((it, i) => <li key={i}><Inlines items={it} query={query} /></li>)}</ul>;
+    case "ol": return <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">{b.items.map((it, i) => <li key={i}><Inlines items={it} query={query} /></li>)}</ol>;
     case "code": return <CodeBlock lang={b.lang} s={b.s} />;
     case "table":
       return (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="overflow-x-auto rounded-2xl border">
           <table className="w-full text-left text-xs">
-            <thead><tr>{b.head.map((c, i) => <th key={i} className="bg-muted/50 border-b px-2 py-1 font-medium"><Inlines items={c} /></th>)}</tr></thead>
-            <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="border-b px-2 py-1 break-words"><Inlines items={c} /></td>)}</tr>)}</tbody>
+            <thead><tr>{b.head.map((c, i) => <th key={i} className="bg-muted/50 border-b px-3 py-2 font-medium"><Inlines items={c} query={query} /></th>)}</tr></thead>
+            <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="border-b px-3 py-2 break-words"><Inlines items={c} query={query} /></td>)}</tr>)}</tbody>
           </table>
         </div>
       );
@@ -186,10 +250,10 @@ function BlockView({ b }: { b: Block }) {
 }
 
 /** A formatted assistant reply. Falls back to plain text if anything unexpected happens while parsing. */
-export function SafeText({ text }: { text: string }) {
+export function SafeText({ text, query = "" }: { text: string; query?: string }) {
   const blocks = React.useMemo(() => {
     try { return parseBlocks(text); } catch { return null; }
   }, [text]);
-  if (!blocks) return <>{text}</>;
-  return <div className="flex flex-col gap-2">{blocks.map((b, i) => <BlockView key={i} b={b} />)}</div>;
+  if (!blocks) return <>{query ? <Marked text={text} query={query} /> : text}</>;
+  return <div className="flex flex-col gap-2.5">{blocks.map((b, i) => <BlockView key={i} b={b} query={query} />)}</div>;
 }

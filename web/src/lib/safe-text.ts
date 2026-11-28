@@ -14,6 +14,8 @@ export type Inline =
 export type Block =
   | { t: "p"; c: Inline[] }
   | { t: "h"; level: 1 | 2 | 3; c: Inline[] }
+  | { t: "quote"; tone: "note" | "tip" | "warn" | "default"; lines: Inline[][] }
+  | { t: "hr" }
   | { t: "ul" | "ol"; items: Inline[][] }
   | { t: "code"; lang: string; s: string }
   | { t: "table"; head: Inline[][]; rows: Inline[][][] }
@@ -91,6 +93,33 @@ export function parseBlocks(text: string): Block[] {
     }
     const h = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (h) { flushPara(); blocks.push({ t: "h", level: Math.min(3, h[1]!.length) as 1 | 2 | 3, c: parseInline(h[2]!) }); continue; }
+    if (/^\s*(?:---+|===+|\*\*\*+)\s*$/.test(line)) {
+      flushPara();
+      blocks.push({ t: "hr" });
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      flushPara();
+      const qLines: string[] = [];
+      let j = i;
+      while (j < lines.length && /^\s*>\s?/.test(lines[j]!)) {
+        qLines.push(lines[j]!.replace(/^\s*>\s?/, ""));
+        j++;
+      }
+      i = j - 1;
+      let tone: "note" | "tip" | "warn" | "default" = "default";
+      if (qLines[0]) {
+        const tag = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i.exec(qLines[0]);
+        if (tag) {
+          const kind = tag[1]!.toUpperCase();
+          tone = kind === "TIP" ? "tip" : kind === "WARNING" || kind === "CAUTION" ? "warn" : "note";
+          qLines[0] = qLines[0].slice(tag[0].length);
+        }
+      }
+      const parsedLines = qLines.filter((l) => l.trim().length > 0).map((l) => parseInline(l));
+      if (parsedLines.length > 0) blocks.push({ t: "quote", tone, lines: parsedLines });
+      continue;
+    }
     if (line.includes("|") && i + 1 < lines.length && isSep(lines[i + 1]!)) {
       flushPara();
       const head = splitRow(line);
@@ -132,7 +161,9 @@ export type Card =
   | { card: "status"; items: { label: string; status: "ok" | "warn" | "fail" | "info" }[] }
   | { card: "progress"; label: string; value: number; max: number }
   | { card: "chart"; type: "bar" | "line"; data: { label: string; value: number }[] }
-  | { card: "diagram"; nodes: { id: string; label: string }[]; edges: { from: string; to: string }[] };
+  | { card: "diagram"; nodes: { id: string; label: string }[]; edges: { from: string; to: string }[] }
+  | { card: "metrics"; items: { label: string; value: string; hint?: string }[] }
+  | { card: "callout"; tone: "info" | "success" | "warn"; title: string; body: string };
 
 /** Caps: a card is a small summary, not a data dump. */
 export const CARD_LIMITS = { rows: 50, columns: 8, items: 30, points: 50, nodes: 12, edges: 24, text: 200 } as const;
@@ -233,6 +264,28 @@ export function validateCard(v: unknown): Card | null {
         es.push({ from, to });
       }
       return { card: "diagram", nodes: ns, edges: es };
+    }
+    case "metrics": {
+      const items = list(o["items"], L.items);
+      if (!items) return null;
+      const out: { label: string; value: string; hint?: string }[] = [];
+      for (const it of items) {
+        const rec = it as Record<string, unknown>;
+        const label = txt(rec?.["label"], 60);
+        const value = txt(rec?.["value"], 60);
+        const hint = rec?.["hint"] !== undefined ? txt(rec["hint"], 120) : null;
+        if (label === null || value === null) return null;
+        out.push({ label, value, ...(hint ? { hint } : {}) });
+      }
+      return { card: "metrics", items: out };
+    }
+    case "callout": {
+      const title = txt(o["title"], 120);
+      const body = txt(o["body"], 800);
+      const rawTone = o["tone"];
+      const tone = rawTone === "success" || rawTone === "warn" ? rawTone : "info";
+      if (title === null || body === null) return null;
+      return { card: "callout", tone, title, body };
     }
     default:
       return null;
