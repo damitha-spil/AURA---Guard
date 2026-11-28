@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { agyArgs, claudeArgs, cleanClaudeModel, CliError, findClaude, parseAgyModelsOutput, parseClaudeStream } from "../src/brain/backends.ts";
+import { agyArgs, parseAgyReply, claudeArgs, cleanClaudeModel, CliError, findClaude, parseAgyModelsOutput, parseClaudeStream } from "../src/brain/backends.ts";
 import { createBrain, describeBackends, NoBackendError } from "../src/brain/select.ts";
 import { updateSettings } from "../src/brain/settings.ts";
 import { BlockedError } from "../src/brain/client.ts";
@@ -175,10 +175,10 @@ test("stream parsing: refuses tools, reports sign-in and failures plainly", () =
   assert.equal(parseClaudeStream(line({ type: "result", subtype: "success", result: " hi " })).text, "hi");
 });
 
-test("agyArgs puts -p <prompt> after --output-format text and --model", () => {
+test("agyArgs puts -p <prompt> after --output-format json and --model", () => {
   const args = agyArgs("gemini-4-neon-medium", "Reply OK");
   assert.deepEqual(args, [
-    "--output-format", "text",
+    "--output-format", "json",
     "--disable-slash-commands",
     "--model", "gemini-4-neon-medium",
     "-p", "Reply OK",
@@ -187,6 +187,14 @@ test("agyArgs puts -p <prompt> after --output-format text and --model", () => {
   const pIdx = args.indexOf("-p");
   assert.ok(fmtIdx >= 0 && pIdx > fmtIdx + 1);
   assert.equal(args[pIdx + 1], "Reply OK");
+});
+
+test("parseAgyReply: reply and real token counts; plain text is kept with usage unknown", () => {
+  const out = parseAgyReply(JSON.stringify({ status: "SUCCESS", response: "OK\n", usage: { input_tokens: 18732, output_tokens: 307, thinking_tokens: 185, cache_read_tokens: 0, total_tokens: 19039 } }));
+  assert.deepEqual(out, { text: "OK", usage: { input_tokens: 18732, output_tokens: 307, cache_read_input_tokens: 0 } });
+  assert.deepEqual(parseAgyReply("just text"), { text: "just text", usage: { input_tokens: 0, output_tokens: 0, reported: false } });
+  assert.throws(() => parseAgyReply(JSON.stringify({ status: "ERROR", response: "quota used up" })), /quota used up/);
+  assert.throws(() => parseAgyReply("  "), /empty/);
 });
 
 test("parseAgyModelsOutput parses valid tab-separated models and ignores banners", () => {

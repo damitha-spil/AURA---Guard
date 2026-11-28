@@ -67,6 +67,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ChatModelPicker } from "@/components/app/chat-model-picker";
 import { AgentSwarm, type SwarmState } from "@/components/app/agent-swarm";
+import { isSwarmMission } from "@/lib/chat-route";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/lib/appearance";
 import { BASIC_COMMANDS, SLASH_MENU, isRunnerCommand, slashName } from "@/lib/slash";
@@ -462,12 +463,7 @@ export function WorkspaceView({
       // 3. Multi-agent Swarm Mission (runs non-blocking so user can chat while swarm runs!)
       const name = slashName(q);
       const runner = !withFiles && isRunnerCommand(q, runnerNames);
-      const isMission =
-        !withFiles &&
-        (!name || name === "qa") &&
-        !runner &&
-        (/^@(qa|qe|review|security|api|report|a11y|perf|release|architect|triage|knowledge|custom-[a-z0-9-]+)\b/i.test(q) ||
-          /\b(run mission|audit|probe|crawl|qa )\b/i.test(q));
+      const isMission = isSwarmMission(q, { withFiles, slash: name, runner });
 
       if (isMission) {
         const missionId = `mission-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
