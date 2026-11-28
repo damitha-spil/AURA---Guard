@@ -1,5 +1,5 @@
 // REO's own small renderer, part 2: React elements for assistant replies. It builds ONLY React elements from
-// parsed data (lib/safe-text.ts): no HTML strings, no dangerouslySetInnerHTML, no markdown library. Links
+// parsed data (lib/safe-text.ts): no HTML strings, no raw-HTML prop, no markdown library. Links
 // are shown as plain text with a Copy button; nothing here can navigate. Cards are drawn from validated,
 // capped data; an invalid card is shown as plain text.
 import * as React from "react";

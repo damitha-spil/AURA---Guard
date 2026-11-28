@@ -1,0 +1,160 @@
+{
+  "winget": [
+    {
+      "name": "gitleaks",
+      "command": "gitleaks",
+      "id": "Gitleaks.Gitleaks",
+      "version": "8.30.1"
+    },
+    {
+      "name": "hurl",
+      "command": "hurl",
+      "id": "Orange-OpenSource.Hurl",
+      "version": "8.1.0"
+    },
+    {
+      "name": "k6",
+      "command": "k6",
+      "id": "GrafanaLabs.k6",
+      "version": "2.4.0"
+    }
+  ],
+  "uv": [
+    {
+      "name": "semgrep",
+      "command": "semgrep",
+      "package": "semgrep",
+      "version": "1.187.0"
+    },
+    {
+      "name": "schemathesis",
+      "command": "schemathesis",
+      "package": "schemathesis",
+      "version": "4.34.4"
+    }
+  ],
+  "github": [
+    {
+      "name": "nuclei",
+      "command": "nuclei",
+      "repo": "projectdiscovery/nuclei",
+      "tag": "v3.11.1",
+      "asset": "nuclei_3.11.1_windows_amd64.zip",
+      "checksums": "nuclei_3.11.1_checksums.txt"
+    },
+    {
+      "name": "osv-scanner",
+      "command": "osv-scanner",
+      "repo": "google/osv-scanner",
+      "tag": "v2.7.1",
+      "asset": "osv-scanner_windows_amd64.exe",
+      "checksums": "osv-scanner_SHA256SUMS"
+    }
+  ],
+  "cuaDriver": {
+    "installer": "https://cua.ai/driver/install.ps1"
+  },
+  "catalog": [
+    {
+      "name": "node",
+      "required": true,
+      "installable": false,
+      "command": "node",
+      "purpose": "Runs the REO engine.",
+      "note": "Prerequisite: the installer must supply Node 24 or later. REO cannot start without it."
+    },
+    {
+      "name": "git",
+      "required": true,
+      "installable": false,
+      "command": "git",
+      "purpose": "Reads repositories (read-only commands).",
+      "note": "Prerequisite (Git for Windows, GPL-2.0)."
+    },
+    {
+      "name": "webview2",
+      "required": true,
+      "installable": false,
+      "purpose": "Draws the REO window and the app under test.",
+      "note": "Prerequisite (Evergreen runtime, ships with current Windows 11)."
+    },
+    {
+      "name": "npm",
+      "required": false,
+      "installable": true,
+      "purpose": "Playwright, Selenium and axe-core packages (source checkout only).",
+      "note": "Download about 50 MB."
+    },
+    {
+      "name": "gitleaks",
+      "required": false,
+      "installable": true,
+      "command": "gitleaks",
+      "purpose": "Secret scan of git history.",
+      "note": "MIT. Installed with winget."
+    },
+    {
+      "name": "semgrep",
+      "required": false,
+      "installable": true,
+      "command": "semgrep",
+      "purpose": "Static analysis (SAST).",
+      "note": "LGPL-2.1. Installed with uv; about 200 MB."
+    },
+    {
+      "name": "osv-scanner",
+      "required": false,
+      "installable": true,
+      "command": "osv-scanner",
+      "purpose": "Dependency vulnerability scan.",
+      "note": "Apache-2.0. Checksum verified."
+    },
+    {
+      "name": "nuclei",
+      "required": false,
+      "installable": true,
+      "command": "nuclei",
+      "purpose": "Local security template checks.",
+      "note": "MIT. Checksum verified. Its licence terms apply."
+    },
+    {
+      "name": "hurl",
+      "required": false,
+      "installable": true,
+      "command": "hurl",
+      "purpose": "HTTP test files.",
+      "note": "Apache-2.0. Installed with winget."
+    },
+    {
+      "name": "k6",
+      "required": false,
+      "installable": true,
+      "command": "k6",
+      "purpose": "Load smoke tests.",
+      "note": "AGPL-3.0. Installed with winget."
+    },
+    {
+      "name": "schemathesis",
+      "required": false,
+      "installable": true,
+      "command": "schemathesis",
+      "purpose": "API fuzzing from an OpenAPI file.",
+      "note": "MIT. Installed with uv."
+    },
+    {
+      "name": "msedgedriver",
+      "required": false,
+      "installable": true,
+      "purpose": "Real Selenium WebDriver checks. Must match the WebView2 version.",
+      "note": "Microsoft licence. Signature verified."
+    },
+    {
+      "name": "cua-driver",
+      "required": false,
+      "installable": true,
+      "command": "cua-driver",
+      "purpose": "Native window checks. Needs admin approval and the vendor licence. Autostart, agent wiring and telemetry stay off.",
+      "note": "Vendor installer, SHA256 and signature checked by the vendor script."
+    }
+  ]
+}

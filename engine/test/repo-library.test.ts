@@ -152,7 +152,7 @@ test("Repo Library scans any branch read-only without changing git checkout and 
       useModel: true,
       completeFn: async (req) => {
         assert.match(req.user, /createOrderHandler|ORDERS\.md/);
-        return { text: "OrderService authenticates users and handles /api/orders." };
+        return { text: "OrderService authenticates users and handles /api/orders.", usage: { input_tokens: 1, output_tokens: 1 } };
       },
     });
     assert.equal(qaAi.mode, "ai_synthesized");

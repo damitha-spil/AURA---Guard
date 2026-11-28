@@ -91,7 +91,8 @@ const DEFAULT_STEPS: AppQaStepDraft[] = [
   { id: "step-4", action: "screenshot", label: "Capture evidence screenshot", target: "", value: "" },
 ];
 
-export function QaLabView() {
+/** `onFullQa` opens the chat with a Full QA request; the run starts there, after the person sends it. */
+export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } = {}) {
   const [category, setCategory] = React.useState<CategoryId>("app-mcp");
   const [matchTitle, setMatchTitle] = React.useState("AURA");
   const [baseUrl, setBaseUrl] = React.useState("http://127.0.0.1:4310");
@@ -464,6 +465,16 @@ export function QaLabView() {
                       <Switch id="auto-qa-ai" checked={useAiAuto} onCheckedChange={setUseAiAuto} />
                       <Label htmlFor="auto-qa-ai" className="text-xs font-normal">Use AI model to plan UI clicks from snapshot</Label>
                     </div>
+                    {onFullQa && (
+                      <Button type="button" size="sm" variant="outline" disabled={busy || !selectedServerId} onClick={() => {
+                        const name = mcpServers.find((x) => x.id === selectedServerId)?.name ?? "";
+                        const app = name.toLowerCase().split(/[^a-z0-9]+/).reverse().find((w) => w.length > 1 && !["the", "app", "dev", "mcp", "local"].includes(w));
+                        if (app) onFullQa(`do full QA test on ${app}`);
+                      }}>
+                        <Play className="size-3.5" />
+                        Full QA (real clicks) in chat
+                      </Button>
+                    )}
                     <Button type="button" size="sm" disabled={busy || !selectedServerId} onClick={() => void runAutonomousExplore()}>
                       {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Bot className="size-3.5" />}
                       Run Autonomous Human QA

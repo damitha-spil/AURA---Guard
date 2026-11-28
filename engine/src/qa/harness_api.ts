@@ -1,6 +1,7 @@
 // QA Harness observability & analytics API (read-only over persisted QA runs,
 // journey specs, safety rules, egress audit logs, and .artifacts/qa screenshots).
 
+import { isFullQaRunId } from "./full-qa-store.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 import type { GuardConfig } from "../types.ts";
@@ -294,14 +295,19 @@ export function safeQaScreenshotPath(cfg: GuardConfig, rawPath: string): string 
   if (!rawPath || rawPath.includes("\0")) return null;
   const qaArtifactsRoot = resolve(join(cfg.root, ".artifacts", "qa"));
   const candidate = resolve(rawPath.startsWith(".artifacts") ? join(cfg.root, rawPath) : rawPath);
-  if (!candidate.startsWith(qaArtifactsRoot + sep)) return null;
+  // Also pictures of Full QA runs: only <dataDir>/qa/full/<valid run id>/shots/<file>.
+  const fullRoot = resolve(join(cfg.dataDir, "qa", "full"));
+  const parts = candidate.startsWith(fullRoot + sep) ? candidate.slice(fullRoot.length + 1).split(sep) : [];
+  const fullShot = parts.length === 3 && isFullQaRunId(parts[0]!) && parts[1] === "shots";
+  const allowedRoot = fullShot ? fullRoot : qaArtifactsRoot;
+  if (!candidate.startsWith(allowedRoot + sep)) return null;
   const ext = extname(candidate).toLowerCase();
   if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return null;
   try {
     const st = lstatSync(candidate);
     if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_ARTIFACT_BYTES) return null;
     const real = realpathSync(candidate);
-    if (!real.startsWith(qaArtifactsRoot + sep)) return null;
+    if (!real.startsWith(realpathSync(allowedRoot) + sep)) return null;
     return real;
   } catch {
     return null;

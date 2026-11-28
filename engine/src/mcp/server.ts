@@ -574,6 +574,10 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
     compareBranch: z.string().optional(),
     bundleOnly: z.boolean().optional(),
   });
+  registerReo("qa_full_run_status", "Read-only: status, phase counts and start time of the latest saved Full QA run. Does not start, stop or change a run.", {});
+  registerReo("qa_full_run_report", "Read-only: markdown summary of one saved Full QA run by run id (layers, failures, skipped reasons, risky clicks). Does not start, stop or change a run.", {
+    runId: z.string(),
+  });
   registerReo("qa_app_mcp_run_suite", "Run a saved Selenium-style UI test suite against a connected Target App MCP server.", {
     suiteId: z.string(),
     recordDefects: z.boolean().optional(),
