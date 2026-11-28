@@ -65,6 +65,8 @@ export interface CuaDriverConfig {
   denyApps?: string[];
   /** Per-call timeout in ms (capped by safety limits). */
   timeoutMs?: number;
+  /** Full QA presses the title-bar Close button, last. Default off: it closes the app under test. */
+  testClose?: boolean;
 }
 
 export interface GuardConfig {

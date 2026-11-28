@@ -593,7 +593,7 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
 
 async function main(): Promise<void> {
   const scope = parseScope(envValue("SCOPE"));
-  const cfg = loadConfig();
+  const cfg = loadConfig(envValue("ROOT"));
   const file = dbPath(cfg);
   const db = existsSync(file) ? openDb(file) : null;
   await buildServer(db, scope, cfg).connect(new StdioServerTransport());

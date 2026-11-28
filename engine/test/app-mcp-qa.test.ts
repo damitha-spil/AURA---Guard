@@ -103,3 +103,97 @@ test("Target App MCP Selenium QA runs suites, resolves selectors, and logs defec
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Autonomous multi-turn exploration discovers dialogs, fills safe inputs, skips destructive controls, and catches diagnostics errors", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "reo-auto-qa-multi-"));
+  try {
+    const cfg = makeCfg(dir);
+    const srv = upsertExternalMcpServer(dir, {
+      name: "ERP Dev App",
+      transport: "http",
+      url: "http://127.0.0.1:4399/mcp",
+    });
+
+    let dialogOpen = false;
+    let diagEmitted = false;
+    const actions: string[] = [];
+
+    const fakeConnect: McpConnectFn = async () => ({
+      listTools: async () => ({
+        tools: [
+          { name: "ui_snapshot", description: "Snapshot" },
+          { name: "ui_click", description: "Click" },
+          { name: "ui_type", description: "Type" },
+          { name: "ui_diagnostics", description: "Console diagnostics" },
+          { name: "ui_screenshot", description: "Screenshot" },
+        ],
+      }),
+      callTool: async ({ name, arguments: args }) => {
+        actions.push(`${name}:${String(args?.["target"] ?? args?.["selector"] ?? args?.["ref"] ?? "")}`);
+        if (name === "ui_snapshot") {
+          return {
+            structuredContent: dialogOpen
+              ? {
+                  route: "#/orders",
+                  dialogOpen: true,
+                  elements: [
+                    { ref: "e1", tag: "input", type: "text", testId: "customer-name", inDialog: true },
+                    { ref: "e2", tag: "input", type: "password", testId: "admin-pin", inDialog: true },
+                    { ref: "e3", tag: "button", text: "Delete All", testId: "delete-all", inDialog: true },
+                  ],
+                }
+              : {
+                  route: "#/orders",
+                  dialogOpen: false,
+                  elements: [
+                    { ref: "b1", tag: "button", text: "Open Dialog", testId: "open-dialog" },
+                  ],
+                },
+          };
+        }
+        if (name === "ui_click" && (args?.["ref"] === "b1" || String(args?.["selector"] ?? "").includes("open-dialog"))) {
+          dialogOpen = true;
+          return { content: [{ type: "text", text: "Opened dialog" }] };
+        }
+        if (name === "ui_type") {
+          diagEmitted = true;
+          return { content: [{ type: "text", text: "Typed" }] };
+        }
+        if (name === "ui_diagnostics") {
+          return {
+            structuredContent: {
+              seq: diagEmitted ? 2 : 1,
+              entries: diagEmitted ? [{ seq: 2, level: "error", source: "console", text: "Uncaught TypeError: null" }] : [],
+            },
+          };
+        }
+        if (name === "ui_screenshot") {
+          return { content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk" }] };
+        }
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+      close: async () => {},
+    });
+
+    await probeExternalMcpServer(dir, srv.id, fakeConnect);
+
+    const res = await autonomousAppMcpExplore(
+      cfg,
+      { serverId: srv.id, maxSteps: 8, safeMode: true, includeInputs: true, checkDiagnostics: true, captureScreenshots: true },
+      { connectFn: fakeConnect },
+    );
+
+    assert.ok(actions.some((a) => a.startsWith("ui_click:")), "clicks initial button");
+    assert.ok(actions.some((a) => a.startsWith("ui_type:")), "discovers and fills dialog input after re-snapshot");
+    assert.ok(!actions.some((a) => a.includes("admin-pin")), "never types into password field");
+    assert.ok(!actions.some((a) => a.includes("delete-all")), "skips destructive control in safeMode");
+    assert.equal(res.diagnosticsCount, 1, "catches runtime console error");
+    assert.equal(res.ok, false, "marks run failed on runtime console error");
+    assert.ok(res.defectIds.length >= 1, "files defect for console error");
+    assert.ok(res.steps.some((s) => s.screenshotDataUrl?.startsWith("data:image/png;base64,")), "attaches screenshot data URL");
+    assert.ok((res.generatedSteps?.length ?? 0) >= 2, "exports reproducible steps");
+    assert.ok(res.discoveredSelectors && Object.keys(res.discoveredSelectors).length >= 1, "exports discovered selectors");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

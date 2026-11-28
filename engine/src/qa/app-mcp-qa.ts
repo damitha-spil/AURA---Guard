@@ -12,9 +12,10 @@ import { maskOutgoing } from "../mask/mask.ts";
 import { callExternalMcpTool, listExternalMcpServers } from "../plugins/mcp-hub.ts";
 import type { McpConnectFn } from "../plugins/mcp-hub.ts";
 import { RunStopped } from "./full-qa-bridge.ts";
-import { classifyRisk, parseSnapshot, RISK_RANK } from "./full-qa-types.ts";
+import { classifyRisk, dedupeControls, elKey, elLabel, isPassword, isTextInput, parseSnapshot, RISK_RANK } from "./full-qa-types.ts";
 import type { SnapEl } from "./full-qa-types.ts";
 import { loadForbidden } from "./safety.ts";
+import type { ForbiddenList } from "./safety.ts";
 import { healSelector } from "./selector-heal.ts";
 import { maskDeep } from "./safe-out.ts";
 import type { GuardConfig } from "../types.ts";
@@ -71,6 +72,8 @@ export interface AppQaStepOutcome {
   durationMs: number;
   detail: string;
   output?: unknown;
+  screenshotDataUrl?: string;
+  diagnostics?: string[];
 }
 
 export interface AppQaRunResult {
@@ -81,9 +84,14 @@ export interface AppQaRunResult {
   ok: boolean;
   passed: number;
   failed: number;
+  flaky?: number;
+  healed?: number;
+  diagnosticsCount?: number;
   durationMs: number;
   defectIds: string[];
   steps: AppQaStepOutcome[];
+  discoveredSelectors?: Record<string, string>;
+  generatedSteps?: AppQaStep[];
 }
 
 export interface AppQaProgressEvent {
@@ -221,6 +229,76 @@ function extractTextFromMcpResult(res: unknown): string {
   return JSON.stringify(res);
 }
 
+function extractScreenshotDataUrl(res: unknown): string | undefined {
+  if (!res || typeof res !== "object") return undefined;
+  const obj = res as {
+    content?: Array<{ type?: string; data?: string; mimeType?: string; text?: string }>;
+    structuredContent?: { dataUrl?: string; base64?: string; mimeType?: string };
+  };
+  if (typeof obj.structuredContent?.dataUrl === "string" && obj.structuredContent.dataUrl.startsWith("data:image/")) {
+    return obj.structuredContent.dataUrl;
+  }
+  if (typeof obj.structuredContent?.base64 === "string" && obj.structuredContent.base64.length > 20) {
+    return `data:${obj.structuredContent.mimeType || "image/png"};base64,${obj.structuredContent.base64}`;
+  }
+  if (Array.isArray(obj.content)) {
+    for (const c of obj.content) {
+      if (c?.type === "image" && typeof c.data === "string" && c.data.length > 20) {
+        return `data:${c.mimeType || "image/png"};base64,${c.data}`;
+      }
+      if (typeof c?.text === "string") {
+        const m = /(data:image\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=]+)/.exec(c.text);
+        if (m) return m[1];
+      }
+    }
+  }
+  return undefined;
+}
+
+function parseDiagnosticsResult(res: unknown, sinceSeq: number): { seq: number; errors: string[] } {
+  const sc = (res as { structuredContent?: { seq?: unknown; entries?: Array<{ seq?: unknown; level?: unknown; source?: unknown; text?: unknown }> } } | null)?.structuredContent;
+  if (!sc) return { seq: sinceSeq, errors: [] };
+  const nextSeq = typeof sc.seq === "number" ? sc.seq : sinceSeq;
+  const errors = (sc.entries ?? [])
+    .filter((e) => (e.level === "error" || e.level === "pageerror") && (typeof e.seq !== "number" || e.seq > sinceSeq))
+    .map((e) => `${String(e.source ?? "console")}: ${String(e.text ?? "").slice(0, 200)}`)
+    .slice(0, 10);
+  return { seq: nextSeq, errors };
+}
+
+const DESTRUCTIVE_RE = /\b(?:delete|remove|drop|destroy|purge|wipe|truncate|revoke|terminate)\b/i;
+
+function isSkippedInSafeMode(el: SnapEl, list: ForbiddenList | null): boolean {
+  if (classifyRisk(el, list).risk === "run-ending") return true;
+  const text = `${el.text ?? ""} ${el.ariaLabel ?? ""} ${el.name ?? ""} ${el.testId?.replace(/[-_.]+/g, " ") ?? ""}`;
+  return DESTRUCTIVE_RE.test(text);
+}
+
+function sampleInputFor(el: SnapEl): string {
+  const hint = `${el.type ?? ""} ${el.name ?? ""} ${el.placeholder ?? ""} ${el.ariaLabel ?? ""} ${el.testId ?? ""}`.toLowerCase();
+  if (el.type === "number" || /\bqty|quantity|amount|count|price|port|age\b/.test(hint)) return "2";
+  if (el.type === "email" || /\bemail\b/.test(hint)) return "qa@example.com";
+  if (el.type === "url" || /\burl|website|link\b/.test(hint)) return "http://127.0.0.1:4310";
+  if (el.type === "tel" || /\bphone|tel\b/.test(hint)) return "5550100";
+  return "reo qa sample";
+}
+
+function selectorFor(el: SnapEl): string {
+  if (el.selector) return el.selector;
+  if (el.testId) return `[data-testid="${el.testId}"]`;
+  if (el.ariaLabel) return `[aria-label="${el.ariaLabel}"]`;
+  if (el.name) return `[name="${el.name}"]`;
+  return el.text ? `${el.tag}:has-text("${el.text.replace(/"/g, '\\"').slice(0, 60)}")` : el.tag;
+}
+
+function aliasFor(el: SnapEl, idx: number): string {
+  const base = (el.testId || el.ariaLabel || el.name || el.text || `${el.tag}_${idx + 1}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 28);
+  return base || `ctrl_${idx + 1}`;
+}
 export interface AppQaDeps {
   connectFn?: McpConnectFn;
   onProgress?: (ev: AppQaProgressEvent) => void;
@@ -374,6 +452,7 @@ export async function runAppMcpQaSuite(
       }
     }
 
+    const screenshotDataUrl = step.action === "screenshot" && got.res !== undefined ? extractScreenshotDataUrl(got.res) : undefined;
     const out: AppQaStepOutcome = {
       stepId: step.id,
       action: step.action,
@@ -385,6 +464,7 @@ export async function runAppMcpQaSuite(
       durationMs: Date.now() - s0,
       detail: got.detail,
       ...(got.res !== undefined ? { output: got.res } : {}),
+      ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
     };
     if (status === "passed") passed++;
     else if (status === "failed") {
@@ -395,14 +475,18 @@ export async function runAppMcpQaSuite(
     deps.onProgress?.({ type: "step", index: i, total: suite.steps.length, outcome: out });
   }
 
+  const flakyCount = outcomes.filter((o) => o.status === "flaky").length;
+  const healedCount = outcomes.filter((o) => !!o.healed).length;
   const result: AppQaRunResult = maskDeep({
     runId,
     suiteId: suite.id,
     suiteName: suite.name,
     serverId: server.id,
-    ok: failed === 0 && !outcomes.some((o) => o.status === "flaky"),
+    ok: failed === 0 && flakyCount === 0,
     passed,
     failed,
+    flaky: flakyCount,
+    healed: healedCount,
     durationMs: Date.now() - t0,
     defectIds,
     steps: outcomes,
@@ -411,77 +495,390 @@ export async function runAppMcpQaSuite(
   return result;
 }
 
+export interface AutonomousExploreOptions {
+  serverId: string;
+  goal?: string;
+  maxSteps?: number;
+  useModel?: boolean;
+  completeFn?: CompleteFn;
+  safeMode?: boolean;
+  includeInputs?: boolean;
+  checkDiagnostics?: boolean;
+  captureScreenshots?: boolean;
+}
+
 /**
- * Autonomously inspects the live UI snapshot of a Target App MCP server, plans human-like
- * button/control checks (optionally with an AI model), and executes a bounded exploration run.
+ * Autonomously inspects the live UI of a Target App MCP server across multiple turns:
+ * re-snapshots after actions to discover newly opened dialogs/routes, safely tests inputs
+ * and risk-ranked controls, monitors console/network diagnostics, captures screenshots,
+ * and exports reproducible steps + selectors for one-click regression suite creation.
  */
 export async function autonomousAppMcpExplore(
   cfg: GuardConfig,
-  opts: { serverId: string; goal?: string; maxSteps?: number; useModel?: boolean; completeFn?: CompleteFn },
-  deps: { connectFn?: McpConnectFn; onProgress?: (ev: AppQaProgressEvent) => void } = {},
+  opts: AutonomousExploreOptions,
+  deps: { connectFn?: McpConnectFn; onProgress?: (ev: AppQaProgressEvent) => void; signal?: AbortSignal } = {},
 ): Promise<AppQaRunResult> {
   const server = listExternalMcpServers(cfg.dataDir).find((s) => s.id === opts.serverId);
   if (!server) throw new Error(`Target MCP server "${opts.serverId}" not found.`);
 
+  const cap = Math.min(25, Math.max(1, opts.maxSteps ?? 8));
+  const safeMode = opts.safeMode !== false;
+  const includeInputs = opts.includeInputs !== false;
+  const checkDiagnostics = opts.checkDiagnostics !== false;
+  const captureScreenshots = opts.captureScreenshots !== false;
+
+  const call = (tool: string, args: Record<string, unknown>) =>
+    callExternalMcpTool(cfg.dataDir, server.id, tool, args, deps.connectFn);
+
   const snapshotTool = resolveTargetMcpTool(server.discoveredTools, "snapshot");
-  const rawSnap = await callExternalMcpTool(cfg.dataDir, server.id, snapshotTool, {}, deps.connectFn);
-  const snapText = extractTextFromMcpResult(rawSnap);
+  const screenshotTool = server.discoveredTools.find((t) => /screenshot|capture/i.test(t.name))?.name;
+  const diagTool = server.discoveredTools.find((t) => /diagnostics/i.test(t.name))?.name;
+  const list = loadForbidden(cfg.root);
 
-  let steps: AppQaStep[] = [];
-  const cap = Math.min(10, Math.max(1, opts.maxSteps ?? 5));
+  const runId = `autoqa-${randomUUID().slice(0, 8)}`;
+  const t0 = Date.now();
+  const outcomes: AppQaStepOutcome[] = [];
+  const generatedSteps: AppQaStep[] = [];
+  const discoveredSelectors: Record<string, string> = {};
+  const defectIds: string[] = [];
+  const visitedKeys = new Set<string>();
+  let passed = 0;
+  let failed = 0;
+  let flaky = 0;
+  let healedCount = 0;
+  let diagnosticsCount = 0;
+  let diagSeq = -1;
 
-  if (opts.useModel && opts.completeFn && snapText.trim()) {
-    const masked = maskOutgoing(`${opts.goal || "Inspect visible buttons and UI controls safely"}\n\n${snapText.slice(0, 6000)}`);
-    if (!masked.ok) throw new Error("Blocked outgoing UI snapshot by secret masking gate.");
-    const reply = await opts.completeFn({
-      role: "qa-autonomous",
-      system: [
-        "You are SPIL REO's autonomous QA agent. Given a target app's UI element snapshot, output a JSON array of safe read-only/UI-navigation AppQaStep objects (actions: click, assert_visible, assert_text, screenshot). Never output destructive delete/save ERP writes.",
-      ],
-      user: masked.text,
-      maxTokens: 700,
-    });
+  deps.onProgress?.({ type: "start", total: cap });
+
+  if (checkDiagnostics && diagTool) {
     try {
-      const m = /\[[\s\S]*\]/.exec(reply.text);
-      if (m) {
-        const parsed = JSON.parse(m[0]) as AppQaStep[];
-        if (Array.isArray(parsed)) steps = parsed.slice(0, cap);
-      }
+      const baseDiag = await call(diagTool, {});
+      diagSeq = parseDiagnosticsResult(baseDiag, -1).seq;
+    } catch { /* diagnostics optional */ }
+  }
+
+  const recordOutcome = (out: AppQaStepOutcome, step?: AppQaStep): void => {
+    if (out.status === "passed") passed++;
+    else if (out.status === "failed") failed++;
+    else if (out.status === "flaky") flaky++;
+    if (out.healed) healedCount++;
+    outcomes.push(out);
+    if (step) generatedSteps.push(step);
+    deps.onProgress?.({ type: "step", index: outcomes.length - 1, total: cap, outcome: out });
+  };
+
+  const fileAutoDefect = (title: string, expected: string, actual: string, traceSteps: AppQaStep[]): void => {
+    const d = upsertDefect(cfg.dataDir, {
+      title,
+      appName: server.name,
+      branch: "live-mcp",
+      commitSha: "",
+      testedBy: "REO Autonomous QA",
+      assignedTo: "",
+      agentSource: "qa",
+      severity: "high",
+      expected,
+      actual,
+      codeSuggestion: "",
+      evidencePaths: [],
+      reproSteps: traceSteps.map((x) => `${x.action} ${x.target ?? ""} ${x.value ?? ""}`.trim()),
+    });
+    defectIds.push(d.id);
+  };
+
+  const takeShot = async (label: string): Promise<string | undefined> => {
+    if (!captureScreenshots || !screenshotTool) return undefined;
+    const s0 = Date.now();
+    try {
+      const res = await call(screenshotTool, {});
+      const dataUrl = extractScreenshotDataUrl(res);
+      const text = extractTextFromMcpResult(res);
+      recordOutcome({
+        stepId: `auto-${outcomes.length + 1}`,
+        action: "screenshot",
+        label,
+        toolUsed: screenshotTool,
+        status: (res as { isError?: boolean })?.isError ? "failed" : "passed",
+        durationMs: Date.now() - s0,
+        detail: text ? text.slice(0, 180) : "Captured screenshot",
+        ...(dataUrl ? { screenshotDataUrl: dataUrl } : {}),
+      }, { id: `step-${generatedSteps.length + 1}`, action: "screenshot", label });
+      return dataUrl;
     } catch {
-      /* fallback to deterministic heuristic steps */
+      return undefined;
+    }
+  };
+
+  // Optional AI planner queue for the current screen; re-plans when a dialog opens or route changes.
+  let plannedQueue: AppQaStep[] = [];
+  let lastScreenSig = "";
+
+  const planWithModel = async (snapText: string, route: string): Promise<AppQaStep[]> => {
+    if (!opts.useModel || !opts.completeFn || !snapText.trim()) return [];
+    const visitedNote = visitedKeys.size ? `\nAlready tested (${visitedKeys.size}): ${[...visitedKeys].slice(-12).join(", ")}` : "";
+    const masked = maskOutgoing(
+      `Goal: ${opts.goal || "Explore visible buttons, inputs, modals and routes safely"}\nRoute: ${route || "/"}${visitedNote}\n\nUI Snapshot:\n${snapText.slice(0, 6000)}`,
+    );
+    if (!masked.ok) return [];
+    try {
+      const reply = await opts.completeFn({
+        role: "qa-autonomous",
+        system: [
+          "You are SPIL REO's autonomous QA agent. Given a live UI snapshot, output ONLY a JSON array of up to 4 safe next AppQaStep objects (actions: click, type, press, assert_visible, assert_text). Use exact [data-testid=\"...\"] or [aria-label=\"...\"] selectors from the snapshot. Never click destructive delete/drop/logout controls and never type into password fields.",
+        ],
+        user: masked.text,
+        maxTokens: 700,
+      });
+      const m = /\[[\s\S]*\]/.exec(reply.text);
+      if (!m) return [];
+      const parsed = JSON.parse(m[0]) as AppQaStep[];
+      return Array.isArray(parsed) ? parsed.slice(0, 4) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const reserveSlot = captureScreenshots && screenshotTool && cap > 1 ? cap - 1 : cap;
+
+  while (outcomes.length < reserveSlot) {
+    if (deps.signal?.aborted) throw new RunStopped("user");
+
+    const snapStart = Date.now();
+    const rawSnap = await call(snapshotTool, {});
+    const snapText = extractTextFromMcpResult(rawSnap);
+    const snap = parseSnapshot(rawSnap);
+
+    if (outcomes.length === 0) {
+      recordOutcome({
+        stepId: "auto-init-snapshot",
+        action: "snapshot",
+        label: `Inspect live UI (${snap.elements.length} controls${snap.route ? ` on ${snap.route}` : ""})`,
+        toolUsed: snapshotTool,
+        status: (rawSnap as { isError?: boolean })?.isError ? "failed" : "passed",
+        durationMs: Date.now() - snapStart,
+        detail: `Found ${snap.elements.length} elements${snap.dialogOpen ? " (dialog open)" : ""}`,
+      }, { id: "step-1", action: "snapshot", label: "Inspect live UI controls" });
+      if (outcomes.length >= reserveSlot) break;
+    }
+
+    const screenSig = `${snap.route}|${snap.dialogOpen ? "1" : "0"}|${snap.elements.length}`;
+    if (opts.useModel && screenSig !== lastScreenSig && plannedQueue.length === 0) {
+      lastScreenSig = screenSig;
+      plannedQueue = await planWithModel(snapText, snap.route);
+    }
+
+    // Pick next step either from AI queue (filtered by safety) or deterministic multi-turn explorer.
+    let step: AppQaStep | null = null;
+    let chosenEl: SnapEl | undefined;
+
+    while (plannedQueue.length > 0) {
+      const cand = plannedQueue.shift()!;
+      const candTarget = cand.target ?? "";
+      const key = `${snap.route}#${cand.action}:${candTarget}`;
+      if (visitedKeys.has(key)) continue;
+      const synthEl: SnapEl = { tag: cand.action === "type" ? "input" : "button", text: cand.label ?? "", selector: candTarget };
+      if (safeMode && isSkippedInSafeMode(synthEl, list)) continue;
+      if (cand.action === "type" && /password|passcode|pin/i.test(`${cand.label ?? ""} ${candTarget}`)) continue;
+      visitedKeys.add(key);
+      step = {
+        id: `auto-${outcomes.length + 1}`,
+        action: cand.action || "click",
+        label: cand.label || `${cand.action} ${candTarget}`.trim(),
+        ...(candTarget ? { target: candTarget } : {}),
+        ...(cand.value !== undefined ? { value: cand.value } : {}),
+      };
+      break;
+    }
+
+    if (!step) {
+      const interactive = dedupeControls(snap);
+      const fromText = snap.legacy
+        ? [...snapText.matchAll(/data-testid=["']([a-zA-Z0-9_.:-]+)["']/g)].map((m) => m[1]!)
+        : [];
+      const fallbackEls: SnapEl[] = fromText
+        .filter((tid) => !interactive.some((e) => e.testId === tid))
+        .map((tid) => ({ tag: "button", testId: tid, selector: `[data-testid="${tid}"]` }));
+
+      const candidates = [...interactive, ...fallbackEls]
+        .filter((el) => {
+          if (el.disabled || el.hidden) return false;
+          if (isPassword(el)) return false;
+          if (!includeInputs && isTextInput(el)) return false;
+          const k = `${snap.route}#${elKey(el)}`;
+          if (visitedKeys.has(k)) return false;
+          if (safeMode && isSkippedInSafeMode(el, list)) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          // Focus newly opened dialogs first, then inputs before action buttons, then lower risk.
+          if (snap.dialogOpen && Boolean(a.inDialog) !== Boolean(b.inDialog)) return a.inDialog ? -1 : 1;
+          const ra = RISK_RANK[classifyRisk(a, list).risk];
+          const rb = RISK_RANK[classifyRisk(b, list).risk];
+          if (ra !== rb) return ra - rb;
+          if (isTextInput(a) !== isTextInput(b)) return isTextInput(a) ? -1 : 1;
+          return 0;
+        });
+
+      chosenEl = candidates[0];
+      if (!chosenEl) break;
+
+      visitedKeys.add(`${snap.route}#${elKey(chosenEl)}`);
+      const sel = selectorFor(chosenEl);
+      const alias = aliasFor(chosenEl, generatedSteps.length);
+      if (!discoveredSelectors[alias]) discoveredSelectors[alias] = sel;
+
+      if (isTextInput(chosenEl)) {
+        const val = sampleInputFor(chosenEl);
+        step = {
+          id: `auto-${outcomes.length + 1}`,
+          action: "type",
+          label: `Type "${val}" into ${elLabel(chosenEl)}`,
+          target: sel,
+          value: val,
+        };
+      } else {
+        step = {
+          id: `auto-${outcomes.length + 1}`,
+          action: "click",
+          label: `Click ${chosenEl.testId ? `[data-testid="${chosenEl.testId}"]` : elLabel(chosenEl)}`,
+          target: sel,
+        };
+      }
+    }
+
+    const toolName = resolveTargetMcpTool(server.discoveredTools, step.action, step.toolName);
+    const callArgs: Record<string, unknown> = {
+      ...(chosenEl?.ref ? { ref: chosenEl.ref } : {}),
+      ...(step.target ? { selector: step.target, target: step.target } : {}),
+      ...(step.value !== undefined ? { value: step.value, text: step.value, expected: step.value } : {}),
+    };
+
+    const s0 = Date.now();
+    let ok = false;
+    let detail = "";
+    let stepStatus: AppQaStepOutcome["status"] = "failed";
+    let healed: AppQaStepOutcome["healed"];
+    let rawRes: unknown;
+
+    try {
+      rawRes = await call(toolName, callArgs);
+      const text = extractTextFromMcpResult(rawRes);
+      ok = !(rawRes as { isError?: boolean })?.isError;
+      if (ok && step.action === "assert_text" && step.value) {
+        ok = text.toLowerCase().includes(step.value.toLowerCase());
+        detail = ok ? `Verified text "${step.value}"` : `Expected "${step.value}" in output, got: ${text.slice(0, 180)}`;
+      } else {
+        detail = text ? text.slice(0, 180) : `Executed ${toolName}`;
+      }
+      stepStatus = ok ? "passed" : "failed";
+    } catch (e) {
+      if (e instanceof RunStopped) throw e;
+      detail = e instanceof Error ? e.message : String(e);
+    }
+
+    if (!ok && step.target && /not found|no element|no match|stale|unable to find/i.test(detail)) {
+      const found = await call(snapshotTool, {}).then((r) => healSelector(step!.target!, parseSnapshot(r)), () => null);
+      if (found?.ref) {
+        try {
+          const retryRes = await call(toolName, { ...callArgs, ref: found.ref });
+          if (!(retryRes as { isError?: boolean })?.isError) {
+            const toSel = found.testId ? `[data-testid="${found.testId}"]` : `[aria-label="${found.ariaLabel ?? found.name ?? found.text}"]`;
+            healed = { from: step.target, to: toSel };
+            detail = `Healed: matched ${toSel}`;
+            stepStatus = "passed";
+            ok = true;
+            rawRes = retryRes;
+          }
+        } catch { /* keep failed */ }
+      }
+    }
+
+    let diagErrors: string[] = [];
+    if (checkDiagnostics && diagTool) {
+      try {
+        const dRes = await call(diagTool, diagSeq >= 0 ? { sinceSeq: diagSeq } : {});
+        const parsed = parseDiagnosticsResult(dRes, diagSeq);
+        diagSeq = parsed.seq;
+        diagErrors = parsed.errors;
+        if (diagErrors.length > 0) diagnosticsCount += diagErrors.length;
+      } catch { /* ignore diag errors */ }
+    }
+
+    let shotUrl: string | undefined;
+    if (!ok || diagErrors.length > 0) {
+      if (captureScreenshots && screenshotTool) {
+        try {
+          shotUrl = extractScreenshotDataUrl(await call(screenshotTool, {}));
+        } catch { /* ignore */ }
+      }
+      if (!ok) {
+        fileAutoDefect(
+          `[Autonomous QA] ${server.name}: ${step.label} failed`,
+          `${step.action} succeeds cleanly without UI errors`,
+          diagErrors.length ? `${detail} | Console/Network: ${diagErrors.join("; ")}` : detail,
+          [...generatedSteps, step],
+        );
+      }
+    }
+
+    recordOutcome({
+      stepId: step.id,
+      action: step.action,
+      label: step.label,
+      toolUsed: toolName,
+      ...(step.target ? { target: step.target } : {}),
+      status: stepStatus,
+      ...(healed ? { healed } : {}),
+      durationMs: Date.now() - s0,
+      detail,
+      ...(rawRes !== undefined ? { output: rawRes } : {}),
+      ...(shotUrl ? { screenshotDataUrl: shotUrl } : {}),
+      ...(diagErrors.length ? { diagnostics: diagErrors } : {}),
+    }, step);
+
+    if (diagErrors.length > 0 && outcomes.length < reserveSlot) {
+      const diagDetail = `Detected ${diagErrors.length} runtime error(s): ${diagErrors.join(" | ")}`;
+      fileAutoDefect(
+        `[Autonomous QA] Console/Network error after "${step.label}"`,
+        "No console, uncaught page, or network errors after UI interaction",
+        diagDetail,
+        [...generatedSteps],
+      );
+      recordOutcome({
+        stepId: `auto-diag-${outcomes.length + 1}`,
+        action: "assert_text",
+        label: `Runtime diagnostics check after ${step.label}`,
+        toolUsed: diagTool!,
+        status: "failed",
+        durationMs: 1,
+        detail: diagDetail,
+        diagnostics: diagErrors,
+      });
     }
   }
 
-  if (steps.length === 0) {
-    // Deterministic fallback: find visible clickable/button testids or labels in snapshot text
-    // Ordinary controls go first; ones that look like they save, send or end the session go last.
-    const list = loadForbidden(cfg.root);
-    const snap = parseSnapshot(rawSnap);
-    const rank = (tid: string): number => RISK_RANK[classifyRisk(snap.elements.find((e) => e.testId === tid) ?? { tag: "button", testId: tid }, list).risk];
-    const fromText = [...snapText.matchAll(/data-testid=["']([a-zA-Z0-9_.:-]+)["']/g)].map((m) => m[1]!);
-    const structured = snap.legacy ? [] : snap.elements.flatMap((e) => (e.testId && /^[a-zA-Z0-9_.:-]+$/.test(e.testId) ? [e.testId] : []));
-    const testIds = [...new Set([...structured, ...fromText])].sort((a, b) => rank(a) - rank(b)).slice(0, cap - 1);
-    steps = testIds.map((tid, idx) => ({
-      id: `auto-${idx + 1}`,
-      action: "click" as const,
-      label: `Click [data-testid="${tid}"]`,
-      target: `[data-testid="${tid}"]`,
-    }));
-    steps.push({ id: `auto-shot`, action: "screenshot", label: "Capture post-exploration screenshot" });
+  if (captureScreenshots && screenshotTool && outcomes.length < cap) {
+    await takeShot("Capture post-exploration screenshot");
   }
 
-  return runAppMcpQaSuite(
-    cfg,
-    {
-      suite: {
-        name: `Autonomous Human QA (${server.name})`,
-        description: opts.goal || "Autonomous UI inspection via Target App MCP",
-        serverId: server.id,
-        selectors: {},
-        steps,
-      },
-      recordDefects: true,
-    },
-    deps,
-  );
+  const result: AppQaRunResult = maskDeep({
+    runId,
+    suiteId: `autonomous-${server.id}`,
+    suiteName: `Autonomous Human QA (${server.name})`,
+    serverId: server.id,
+    ok: failed === 0 && flaky === 0,
+    passed,
+    failed,
+    flaky,
+    healed: healedCount,
+    diagnosticsCount,
+    durationMs: Date.now() - t0,
+    defectIds,
+    steps: outcomes,
+    discoveredSelectors,
+    generatedSteps,
+  });
+  deps.onProgress?.({ type: "done", result });
+  return result;
 }

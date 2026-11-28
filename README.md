@@ -43,6 +43,7 @@ SPIL REO ships with a lightweight **Tauri 2** (`src-tauri/`) native desktop shel
 ```
 npm run desktop                 # dev mode: spawns the Node engine + opens native WebView2 window
 npm run desktop:build           # builds a standalone Windows installer/executable
+npm run desktop:bundle          # self-contained per-user NSIS installer (bundled Node, engine, web app); output under src-tauri/target/release/bundle/nsis. Unsigned.
 ```
 
 **Prerequisites:** Node.js 26+, Rust (`cargo`), and Tauri CLI 2 (`cargo install tauri-cli` or `npm i -D @tauri-apps/cli`).

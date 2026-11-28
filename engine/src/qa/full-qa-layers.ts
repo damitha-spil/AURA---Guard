@@ -5,6 +5,8 @@
 // never sent to a model.
 
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, join } from "node:path";
@@ -12,6 +14,9 @@ import type { Page } from "playwright-core";
 import type { GuardConfig } from "../types.ts";
 import { CuaClient, CuaBackgroundUnavailableError, createMcpCuaTransport, probeCuaDriver } from "./cua_client.ts";
 import type { CuaTreeNode } from "./cua_client.ts";
+import { judgeProtectedWindow } from "./cua_harness.ts";
+import { closeCheck, handleNewDialogs, resizeCheck, titleBarCheck } from "./cua_native.ts";
+import type { NativeCheck, NativeDeps } from "./cua_native.ts";
 import type { Explorer } from "./full-qa-explore.ts";
 import { SETTLE_MS } from "./full-qa-explore.ts";
 import type { A11yFinding, FullQaFailure, FullQaPhase, RouteCoverage, SnapEl, ToolReadiness } from "./full-qa-types.ts";
@@ -341,7 +346,7 @@ export async function cuaLayer(
   failures: FullQaFailure[],
   newErrors: () => Promise<string[]>,
   sink: { screenshot: (p: string) => void; risky: (label: string, route: string) => void },
-  deps: { probe?: typeof probeCuaDriver; client?: () => Promise<CuaClient> } = {},
+  deps: { probe?: typeof probeCuaDriver; client?: () => Promise<CuaClient>; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<LayerResult> {
   const probe = await (deps.probe ?? probeCuaDriver)(cfg);
   if (!probe.available) return skippedLayer(`Cua Driver is not installed or not on PATH. ${SETUP_HINT} Then check it with cua-driver doctor, or set CUA_DRIVER_CMD.`);
@@ -352,6 +357,8 @@ export async function cuaLayer(
     const matches = (await client.listWindows()).filter((w) => w.title.toLowerCase().includes(wanted) && !OWN_WINDOW_TITLE.test(w.title));
     if (matches.length !== 1) return skippedLayer(matches.length ? `${matches.length} windows have "${app}" in the title, so the target is not certain.` : `No window with "${app}" in its title was found.`);
     const target = matches[0]!;
+    const refused = judgeProtectedWindow(target);
+    if (refused) return skippedLayer(`The window is refused: ${refused}.`);
     /** The window is verified again before every call. */
     const verify = async (): Promise<void> => {
       const now = (await client.listWindows()).find((w) => w.pid === target.pid && w.windowId === target.windowId);
@@ -365,6 +372,10 @@ export async function cuaLayer(
       writeFileSync(file, Buffer.from(state.screenshotBase64, "base64"));
       sink.screenshot(file);
     }
+    const native: NativeCheck[] = [];
+    const fixtureFile = join(tmpdir(), `reo-fixture-${process.pid}.txt`);
+    writeFileSync(fixtureFile, "REO fixture file\n");
+    const nd: NativeDeps = { client, target, shotDir, sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), screenshot: sink.screenshot };
     for (const f of failures.filter((x) => x.phase === "explore").slice(0, MAX_NATIVE_RECHECKS)) {
       await verify();
       const node = findNode((await client.getWindowState(target.pid, target.windowId, false)).tree, f.target);
@@ -372,7 +383,9 @@ export async function cuaLayer(
       await newErrors();
       try {
         await verify();
+        const before = await client.listWindows(target.pid);
         await client.clickToken(node.token);
+        native.push(...await handleNewDialogs(nd, before, { fixtureFile }));
         sink.risky(f.target, f.route);
         f.confirmedBy = (await newErrors()).length ? "native input" : "bridge only";
       } catch (e) {
@@ -380,8 +393,28 @@ export async function cuaLayer(
         throw e;
       }
     }
-    notes.push("Native dialogs, file pickers, the title bar and native window resizing are not driven yet.");
-    return { status: "passed", passed: 1, notes };
+    const bgBlocked = notes.some((n) => n.startsWith("background_unavailable"));
+    try {
+      if (!bgBlocked) {
+        native.push(...await resizeCheck(nd));
+        native.push(await titleBarCheck(nd));
+        if (cfg.cuaDriver?.testClose === true) native.push(await closeCheck(nd)); // last: it closes the app
+        else native.push({ name: "title-bar Close", status: "skipped", detail: "Not pressed: cuaDriver.testClose is off." });
+      }
+    } catch (e) {
+      if (e instanceof CuaBackgroundUnavailableError) notes.push("background_unavailable: Cua could not send input without taking focus. No foreground fallback was used.");
+      else native.push({ name: "native checks", status: "failed", detail: (e as Error).message.split("\n")[0] ?? "failed" });
+    } finally {
+      rmSync(fixtureFile, { force: true });
+    }
+    notes.push("Minimize/restore is not driven: the driver can minimize but cannot restore a window without bring_to_front, which is blocked.");
+    notes.push("Native dialogs are looked for only after native re-check clicks; a dialog opened some other way is not seen.");
+    for (const c of native) notes.push(`${c.status.toUpperCase()}: ${c.name}: ${c.detail}`);
+    const failed = native.filter((c) => c.status === "failed").length;
+    const passed = native.filter((c) => c.status === "passed").length;
+    const skipped = native.filter((c) => c.status === "skipped").length;
+    if (bgBlocked && !passed && !failed) return { status: "skipped", reason: "background_unavailable: Cua could not send input without taking focus.", notes };
+    return { status: failed ? "failed" : passed ? "passed" : "skipped", passed, failed, skipped, notes, ...(!passed && !failed ? { reason: "No native check could run." } : {}) };
   } finally {
     await client.close().catch(() => {});
   }

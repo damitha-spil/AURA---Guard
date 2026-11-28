@@ -1,0 +1,75 @@
+{
+ "tool": "list_windows",
+ "args": {
+  "pid": 10600
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ Found 2 window(s) across 1 app(s); 2 on-screen. (SkyLight Space SPIs unavailable — on_current_space / space_ids omitted.)\n- powershell.exe (pid 10600) \"REOCUA Probe Dialog\" [window_id: 7866256]\n- powershell.exe (pid 10600) \"REOCUA Probe Owner msg\" [window_id: 5113570]"
+   }
+  ],
+  "structuredContent": {
+   "_legacy_windows": [
+    {
+     "height": 133,
+     "is_on_screen": true,
+     "minimized": false,
+     "pid": 10600,
+     "title": "REOCUA Probe Dialog",
+     "width": 202,
+     "window_id": 7866256,
+     "x": 867,
+     "y": 478
+    },
+    {
+     "height": 293,
+     "is_on_screen": true,
+     "minimized": false,
+     "pid": 10600,
+     "title": "REOCUA Probe Owner msg",
+     "width": 486,
+     "window_id": 5113570,
+     "x": 59,
+     "y": 52
+    }
+   ],
+   "current_space_id": null,
+   "windows": [
+    {
+     "app_name": "powershell.exe",
+     "bounds": {
+      "height": 133,
+      "width": 202,
+      "x": 867,
+      "y": 478
+     },
+     "is_on_screen": true,
+     "layer": 0,
+     "minimized": false,
+     "pid": 10600,
+     "title": "REOCUA Probe Dialog",
+     "window_id": 7866256,
+     "z_index": 1
+    },
+    {
+     "app_name": "powershell.exe",
+     "bounds": {
+      "height": 293,
+      "width": 486,
+      "x": 59,
+      "y": 52
+     },
+     "is_on_screen": true,
+     "layer": 0,
+     "minimized": false,
+     "pid": 10600,
+     "title": "REOCUA Probe Owner msg",
+     "window_id": 5113570,
+     "z_index": 0
+    }
+   ]
+  }
+ }
+}

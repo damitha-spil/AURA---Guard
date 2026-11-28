@@ -6,7 +6,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { GUARD_ROOT } from "../config.ts";
 import { probeCuaDriver } from "../qa/cua_client.ts";
 import { findEdgeDriver, findOnPath } from "../qa/full-qa-layers.ts";
@@ -203,7 +203,8 @@ export async function runSetup(cfg: GuardConfig, names: string[], onEvent: (e: S
     const exec = deps.exec ?? defaultExec;
     const env = deps.env ?? process.env;
     const p = await exec("powershell.exe", ["-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"]);
-    if (p.code === 0 && p.stdout.trim()) env["PATH"] = p.stdout.trim();
+    // An installed REO keeps its bundled Node first.
+    if (p.code === 0 && p.stdout.trim()) env["PATH"] = [env["REO_NODE_DIR"], p.stdout.trim()].filter(Boolean).join(delimiter);
     cache = null;
     onEvent({ type: "done", code, restartNeeded, report: await checkTools(cfg, deps, true) });
   } finally {

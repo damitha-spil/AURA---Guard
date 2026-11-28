@@ -11,7 +11,7 @@ import { createKeyStore } from "../brain/keystore.ts";
 import { AUTO_BACKEND_IDS, buildBackends, wantedBackend } from "../brain/select.ts";
 import type { SelectOptions } from "../brain/select.ts";
 import { machineDataDir } from "../brain/settings.ts";
-import { dbPath } from "../config.ts";
+import { dbPath, GUARD_ROOT } from "../config.ts";
 import { redactSecrets } from "../tools/native/common.ts";
 import { probeCuaDriver } from "../qa/cua_client.ts";
 import { repoInfo } from "../repos/repos.ts";
@@ -115,6 +115,11 @@ function newestMtime(path: string, budget: { left: number }): number {
 }
 
 async function webBuild(cfg: GuardConfig): Promise<HealthResult> {
+  if (process.env["REO_INSTALLED"] === "1") {
+    return existsSync(join(GUARD_ROOT, "web", "dist", "index.html"))
+      ? { status: "ok", detail: "The web app that came with the installer is present. The pages were not opened." }
+      : { status: "fail", detail: "The installed web app files are missing.", fix: "Install REO again." };
+  }
   const fix = "Run `npm run web:build`.";
   const built = join(cfg.root, "web", "dist", "index.html");
   if (!existsSync(built)) return { status: "fail", detail: "The web app has not been built.", fix };

@@ -40,36 +40,17 @@ function fakeTransport(calls: { name: string; args: Record<string, unknown> }[],
     async callTool(name, args) {
       calls.push({ name, args });
       if (opts?.failBg && (name === "click" || name === "type_text")) {
-        return { isError: true, content: [{ type: "text", text: "background_unavailable: window requires elevation" }] };
+        return { isError: true, content: [{ type: "text", text: "background_unavailable: window requires elevation" }], structuredContent: { code: "background_unavailable" } };
       }
       if (name === "list_windows") {
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              windows: [
-                { pid: 100, windowId: "w-ps", title: "Windows PowerShell", processName: "powershell.exe" },
-                { pid: 200, windowId: "w-aura", title: "SPIL AURA", processName: "personal-agent.exe" },
-              ],
-            }),
-          }],
-        };
+        const row = (pid: number, id: number, title: string, app: string) => ({ pid, window_id: id, title, app_name: app, bounds: { x: 0, y: 0, width: 900, height: 700 }, minimized: false, is_on_screen: true });
+        return { content: [{ type: "text", text: "Found 2 window(s)" }], structuredContent: { windows: [row(100, 1, "Windows PowerShell", "powershell.exe"), row(200, 2, "SPIL AURA", "personal-agent.exe")] } };
       }
       if (name === "get_window_state") {
+        const row = (i: number, role: string, label: string) => ({ element_index: i, element_token: `s00000001:${i}`, role, label, enabled: true, frame: { x: 0, y: 0, w: 50, h: 20 } });
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                tree: [
-                  { element_token: "tok-search", role: "textbox", name: "Search orders", text: "Search orders", value: "" },
-                  { element_token: "tok-save", role: "button", name: "Save Order", text: "Save Order", value: "" },
-                  { element_token: "tok-orders", role: "tab", name: "Orders", text: "Orders", value: "" },
-                ],
-              }),
-            },
-            { type: "image", mimeType: "image/png", data: Buffer.from("PNG_BYTES").toString("base64") },
-          ],
+          content: [{ type: "text", text: "elements" }, { type: "image", mimeType: "image/png", data: Buffer.from("PNG_BYTES").toString("base64") }],
+          structuredContent: { snapshot_id: "s00000001", tree_format: "elements", elements_complete: true, truncated: false, window_title: "SPIL AURA", elements: [row(0, "Edit", "Search orders"), row(1, "Button", "Save Order"), row(2, "Button", "Orders")] },
         };
       }
       return { content: [{ type: "text", text: "{}" }] };
@@ -86,7 +67,7 @@ test("CuaClient blocks dangerous tools and enforces background delivery_mode", a
   await assert.rejects(() => (client as unknown as { invoke: (t: string, a: Record<string, unknown>) => Promise<unknown> }).invoke("bring_to_front", {}), CuaToolBlockedError);
   await assert.rejects(() => (client as unknown as { invoke: (t: string, a: Record<string, unknown>) => Promise<unknown> }).invoke("get_desktop_state", {}), CuaToolBlockedError);
 
-  await client.clickToken("tok-orders");
+  await client.clickToken("s00000001:2");
   assert.equal(calls[0]!.name, "click");
   assert.equal(calls[0]!.args["delivery_mode"], "background");
 });
@@ -96,14 +77,14 @@ test("judgeTargetWindow refuses shells/ERP and selectTargetWindow picks Aura", (
   try {
     const cfg = makeCfg(dir, ["personal-agent.exe"]);
     const wins = [
-      { pid: 100, windowId: "w-ps", title: "PowerShell", processName: "powershell.exe" },
+      { pid: 100, windowId: "1", title: "PowerShell", processName: "powershell.exe" },
       { pid: 101, windowId: "w-erp", title: "SPIL Glass", processName: "spilglass.exe" },
-      { pid: 200, windowId: "w-aura", title: "SPIL AURA", processName: "personal-agent.exe" },
+      { pid: 200, windowId: "2", title: "SPIL AURA", processName: "personal-agent.exe" },
     ];
     assert.ok(judgeTargetWindow(wins[0]!, cfg));
     assert.ok(judgeTargetWindow(wins[1]!, cfg));
     assert.equal(judgeTargetWindow(wins[2]!, cfg), null);
-    assert.equal(selectTargetWindow(wins, cfg).windowId, "w-aura");
+    assert.equal(selectTargetWindow(wins, cfg).windowId, "2");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -117,7 +98,7 @@ test("cua_harness blocks forbidden element clicks and commit keys before calling
     const client = new CuaClient(fakeTransport(calls));
     const ctx = createCuaStepContext({
       client,
-      window: { pid: 200, windowId: "w-aura", title: "SPIL AURA", processName: "personal-agent.exe" },
+      window: { pid: 200, windowId: "2", title: "SPIL AURA", processName: "personal-agent.exe" },
       forbidden: loadForbidden(dir),
       shotDir: join(dir, ".artifacts", "qa", "test-run"),
       record: () => {},
@@ -133,8 +114,8 @@ test("cua_harness blocks forbidden element clicks and commit keys before calling
     await ctx.typeByName("Search orders", "4471");
     await ctx.pressKey("Enter", "Search orders");
 
-    assert.ok(!calls.some((c) => c.args["element_token"] === "tok-save"));
-    assert.ok(calls.some((c) => c.name === "click" && c.args["element_token"] === "tok-orders" && c.args["delivery_mode"] === "background"));
+    assert.ok(!calls.some((c) => c.args["element_token"] === "s00000001:1"));
+    assert.ok(calls.some((c) => c.name === "click" && c.args["element_token"] === "s00000001:2" && c.args["delivery_mode"] === "background"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

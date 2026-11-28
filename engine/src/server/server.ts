@@ -2164,6 +2164,44 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     if (path === "/api/qa/full" && method === "GET") {
       return json(res, 200, { runs: listFullQaRuns(dcfg.dataDir) });
     }
+    if (path === "/api/qa/full/run" && method === "POST") {
+      const body = await readJson(req);
+      const app = typeof body["app"] === "string" ? body["app"].trim() : "";
+      const serverId = typeof body["serverId"] === "string" ? body["serverId"].trim() : undefined;
+      const apiUrl = typeof body["apiUrl"] === "string" ? body["apiUrl"].trim() : undefined;
+      const seed = typeof body["seed"] === "number" && Number.isFinite(body["seed"]) ? body["seed"] : undefined;
+      if (!app && !serverId) throw new HttpError(400, "app or serverId is required.");
+      if (!lock.tryAcquire("full-qa")) throw new HttpError(409, `${lock.running ?? "Another heavy job"} is still running.`);
+      const ctrl = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
+      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+      try {
+        const run = await runFullAppQa(
+          dcfg,
+          {
+            app: app || serverId!,
+            ...(serverId ? { serverId } : {}),
+            ...(apiUrl ? { apiUrl } : {}),
+            ...(seed !== undefined ? { seed } : {}),
+            signal: ctrl.signal,
+            onProgress: (event) => {
+              if (!res.writableEnded) {
+                res.write(JSON.stringify(event.kind === "done" ? { kind: "done", result: compactFullQa(event.result) } : event) + "\n");
+              }
+            },
+          },
+          deps.fullQa ?? {},
+        );
+        if (!res.writableEnded) res.write(JSON.stringify({ kind: "complete", summary: fullQaSummary(run) }) + "\n");
+      } catch (e) {
+        if (!res.writableEnded) {
+          res.write(JSON.stringify({ kind: "error", error: e instanceof FullQaBusy ? e.message : (e instanceof Error ? e.message : "Full QA failed.") }) + "\n");
+        }
+      } finally {
+        lock.release();
+      }
+      return void res.end();
+    }
     const fullRun = /^\/api\/qa\/full\/([^/]+)$/.exec(path);
     if (fullRun && method === "GET") {
       const run = getFullQaRun(dcfg.dataDir, fullRun[1]!);
@@ -2274,7 +2312,13 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const goal = typeof body["goal"] === "string" ? body["goal"].trim() : undefined;
       const maxSteps = typeof body["maxSteps"] === "number" ? body["maxSteps"] : undefined;
       const useModel = body["useModel"] === true;
+      const safeMode = body["safeMode"] !== false;
+      const includeInputs = body["includeInputs"] !== false;
+      const checkDiagnostics = body["checkDiagnostics"] !== false;
+      const captureScreenshots = body["captureScreenshots"] !== false;
       if (!serverId) throw new HttpError(400, "serverId is required.");
+      const ctrl = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
       res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
       try {
         const brain = useModel ? createBrain(dcfg) : null;
@@ -2285,12 +2329,18 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
             ...(goal ? { goal } : {}),
             ...(maxSteps ? { maxSteps } : {}),
             useModel,
+            safeMode,
+            includeInputs,
+            checkDiagnostics,
+            captureScreenshots,
             ...(brain ? { completeFn: brain.complete } : {}),
           },
-          { onProgress: (ev) => res.write(JSON.stringify(ev) + "\n") },
+          { onProgress: (ev) => { if (!res.writableEnded) res.write(JSON.stringify(ev) + "\n"); }, signal: ctrl.signal },
         );
       } catch (e) {
-        res.write(JSON.stringify({ type: "error", error: e instanceof Error ? e.message : "Autonomous QA failed." }) + "\n");
+        if (!res.writableEnded) {
+          res.write(JSON.stringify({ type: "error", error: e instanceof Error ? e.message : "Autonomous QA failed." }) + "\n");
+        }
       }
       return void res.end();
     }

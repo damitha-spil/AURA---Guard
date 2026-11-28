@@ -1,0 +1,48 @@
+{
+ "tool": "list_windows",
+ "args": {
+  "pid": 5444
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ Found 1 window(s) across 1 app(s); 1 on-screen. (SkyLight Space SPIs unavailable — on_current_space / space_ids omitted.)\n- powershell.exe (pid 5444) \"REOCUA Probe Owner file\" [window_id: 1116134]"
+   }
+  ],
+  "structuredContent": {
+   "_legacy_windows": [
+    {
+     "height": 293,
+     "is_on_screen": true,
+     "minimized": false,
+     "pid": 5444,
+     "title": "REOCUA Probe Owner file",
+     "width": 486,
+     "window_id": 1116134,
+     "x": 33,
+     "y": 26
+    }
+   ],
+   "current_space_id": null,
+   "windows": [
+    {
+     "app_name": "powershell.exe",
+     "bounds": {
+      "height": 293,
+      "width": 486,
+      "x": 33,
+      "y": 26
+     },
+     "is_on_screen": true,
+     "layer": 0,
+     "minimized": false,
+     "pid": 5444,
+     "title": "REOCUA Probe Owner file",
+     "window_id": 1116134,
+     "z_index": 0
+    }
+   ]
+  }
+ }
+}
