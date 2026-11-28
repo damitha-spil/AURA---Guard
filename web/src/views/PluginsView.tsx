@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   ArrowRight,
   CheckCircle2,
+  Download,
   KeyRound,
   Play,
   Plus,
@@ -12,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import { AppBrandIcon, ComposioLogo, McpHubLogo, N8nLogo } from "@/components/app/connector-icons";
+import { AppBrandIcon, ComposioLogo, McpHubLogo, N8nLogo, NotebookLmLogo } from "@/components/app/connector-icons";
 import { Page, PageHeader } from "@/components/app/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -102,6 +103,45 @@ interface ExternalMcpServer {
   lastError?: string;
 }
 
+interface NotebookLmStatus {
+  enabled: boolean;
+  endpoint: string;
+  keySource: "env" | "stored" | null;
+  canStore: boolean;
+}
+
+interface LibrarySnapshotItem {
+  id: string;
+  repoId: string;
+  branch: string;
+  fileCount: number;
+  symbolCount: number;
+  docCount: number;
+}
+
+interface CommunityKnowledgeProvider {
+  id: string;
+  name: string;
+  tagline: string;
+  kind: "notebook" | "rag" | "wiki" | "vault" | "bundle" | "custom";
+  description: string;
+  bestFor: string;
+  defaultEndpoint: string;
+  docsHint: string;
+  authHeader: "bearer" | "x-api-key" | "none";
+  envVar: string;
+  requiresWorkspaceId?: boolean;
+  workspaceLabel?: string;
+  supportsRemoteSync: boolean;
+  builtin: boolean;
+  enabled: boolean;
+  endpoint: string;
+  workspaceId: string;
+  keySource: "env" | "stored" | null;
+  canStore: boolean;
+  configured: boolean;
+}
+
 const COMPOSIO_APPS = [
   { id: "jira", label: "Jira" },
   { id: "linear", label: "Linear" },
@@ -138,6 +178,34 @@ const MCP_PRESETS = [
     transport: "stdio" as const,
     commandOrUrl: "npx.cmd",
     args: "-y @modelcontextprotocol/server-postgres",
+  },
+  {
+    id: "context7",
+    label: "Context7 Docs MCP",
+    transport: "stdio" as const,
+    commandOrUrl: "npx.cmd",
+    args: "-y @upstash/context7-mcp",
+  },
+  {
+    id: "repomix",
+    label: "Repomix MCP",
+    transport: "stdio" as const,
+    commandOrUrl: "npx.cmd",
+    args: "-y repomix --mcp",
+  },
+  {
+    id: "memory",
+    label: "Memory Graph MCP",
+    transport: "stdio" as const,
+    commandOrUrl: "npx.cmd",
+    args: "-y @modelcontextprotocol/server-memory",
+  },
+  {
+    id: "seq-thinking",
+    label: "Sequential Thinking",
+    transport: "stdio" as const,
+    commandOrUrl: "npx.cmd",
+    args: "-y @modelcontextprotocol/server-sequential-thinking",
   },
 ];
 
@@ -185,12 +253,34 @@ export function PluginsView() {
   const [mAlias, setMAlias] = React.useState("");
   const [mWebhook, setMWebhook] = React.useState("");
 
+  // Google NotebookLM & Community Knowledge Hub state
+  const [nlmStatus, setNlmStatus] = React.useState<NotebookLmStatus | null>(null);
+  const [nlmSnapshots, setNlmSnapshots] = React.useState<LibrarySnapshotItem[]>([]);
+  const [nlmSnapshotId, setNlmSnapshotId] = React.useState("");
+  const [nlmCompareBranch, setNlmCompareBranch] = React.useState("");
+  const [nlmBusy, setNlmBusy] = React.useState(false);
+  const [kpList, setKpList] = React.useState<CommunityKnowledgeProvider[]>([]);
+  const [kpFilter, setKpFilter] = React.useState<"all" | "notebook" | "rag" | "vault" | "wiki" | "bundle" | "custom">("all");
+  const [kpSelectedId, setKpSelectedId] = React.useState("notebooklm");
+  const [kpEndpoint, setKpEndpoint] = React.useState("");
+  const [kpWorkspace, setKpWorkspace] = React.useState("");
+  const [kpKey, setKpKey] = React.useState("");
+  const [customName, setCustomName] = React.useState("");
+  const [customTagline, setCustomTagline] = React.useState("");
+  const [customUrl, setCustomUrl] = React.useState("");
+  const [customWorkspace, setCustomWorkspace] = React.useState("");
+  const [customAuth, setCustomAuth] = React.useState<"bearer" | "x-api-key" | "none">("bearer");
+  const [customKey, setCustomKey] = React.useState("");
+
   async function load() {
-    const [r, n8, comp, mcp] = await Promise.all([
+    const [r, n8, comp, mcp, nlm, lib, kpRes] = await Promise.all([
       apiGet<{ plugins: PluginConfig[]; team: TeamMember[] }>("/api/plugins"),
       apiGet<N8nStatus>("/api/n8n/status"),
       apiGet<ComposioStatus>("/api/composio/status"),
       apiGet<{ servers: ExternalMcpServer[] }>("/api/mcp-hub/servers"),
+      apiGet<NotebookLmStatus>("/api/notebooklm/status"),
+      apiGet<{ snapshots: LibrarySnapshotItem[] }>("/api/repo-library"),
+      apiGet<{ providers: CommunityKnowledgeProvider[] }>("/api/knowledge-providers"),
     ]);
     if (r.ok) {
       const list = r.data.plugins || [];
@@ -203,6 +293,19 @@ export function PluginsView() {
     if (n8.ok) setN8nStatus(n8.data);
     if (comp.ok) setComposioStatus(comp.data);
     if (mcp.ok && Array.isArray(mcp.data.servers)) setMcpServers(mcp.data.servers);
+    if (nlm.ok) setNlmStatus(nlm.data);
+    if (lib.ok && Array.isArray(lib.data.snapshots)) {
+      setNlmSnapshots(lib.data.snapshots);
+      if (!nlmSnapshotId && lib.data.snapshots[0]) setNlmSnapshotId(lib.data.snapshots[0].id);
+    }
+    if (kpRes.ok && Array.isArray(kpRes.data.providers)) {
+      setKpList(kpRes.data.providers);
+      const cur = kpRes.data.providers.find((x) => x.id === kpSelectedId) ?? kpRes.data.providers[0];
+      if (cur) {
+        setKpEndpoint(cur.endpoint || "");
+        setKpWorkspace(cur.workspaceId || "");
+      }
+    }
     setLoaded(true);
   }
 
@@ -442,6 +545,141 @@ export function PluginsView() {
     } else toast.error(r.error || "Could not add team member");
   }
 
+  function selectKnowledgeProvider(p: CommunityKnowledgeProvider) {
+    setKpSelectedId(p.id);
+    setKpEndpoint(p.endpoint || "");
+    setKpWorkspace(p.workspaceId || "");
+    setKpKey("");
+  }
+
+  async function saveCommunityProviderConfig(e: React.FormEvent) {
+    e.preventDefault();
+    const r = await apiPut<{ ok: boolean; provider: CommunityKnowledgeProvider }>(
+      `/api/knowledge-providers/${encodeURIComponent(kpSelectedId)}/config`,
+      {
+        enabled: true,
+        endpoint: kpEndpoint.trim(),
+        workspaceId: kpWorkspace.trim(),
+        ...(kpKey.trim() ? { apiKey: kpKey.trim() } : {}),
+      },
+    );
+    if (r.ok) {
+      setKpKey("");
+      toast.success(`Saved ${r.data.provider.name} configuration.`);
+      await load();
+    } else {
+      toast.error(r.error || "Could not save provider settings.");
+    }
+  }
+
+  async function clearCommunityProviderKey(id: string) {
+    const r = await apiDelete(`/api/knowledge-providers/${encodeURIComponent(id)}/key`);
+    if (r.ok) {
+      toast.success("Removed stored API key.");
+      await load();
+    }
+  }
+
+  async function addCustomProvider(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customName.trim() || !customUrl.trim()) return;
+    const r = await apiPost<{ ok: boolean; provider: CommunityKnowledgeProvider }>("/api/knowledge-providers/custom", {
+      name: customName.trim(),
+      tagline: customTagline.trim() || undefined,
+      endpoint: customUrl.trim(),
+      workspaceId: customWorkspace.trim() || undefined,
+      authHeader: customAuth,
+      ...(customKey.trim() ? { apiKey: customKey.trim() } : {}),
+    });
+    if (r.ok) {
+      setCustomName("");
+      setCustomTagline("");
+      setCustomUrl("");
+      setCustomWorkspace("");
+      setCustomKey("");
+      setKpSelectedId(r.data.provider.id);
+      setKpEndpoint(r.data.provider.endpoint);
+      setKpWorkspace(r.data.provider.workspaceId);
+      toast.success(`Linked custom tool "${r.data.provider.name}"`);
+      await load();
+    } else {
+      toast.error(r.error || "Could not link custom provider.");
+    }
+  }
+
+  async function deleteCustomProvider(id: string) {
+    const r = await apiDelete(`/api/knowledge-providers/custom/${encodeURIComponent(id)}`);
+    if (r.ok) {
+      toast.success("Removed custom provider.");
+      if (kpSelectedId === id) setKpSelectedId("notebooklm");
+      await load();
+    }
+  }
+
+  async function exportBundle(mode: "notebooklm" | "repomix-bundle") {
+    if (!nlmSnapshotId) {
+      toast.error("Scan a branch in Repo Library first.");
+      return;
+    }
+    setNlmBusy(true);
+    const r = await apiPost<Record<string, unknown>>(`/api/knowledge-providers/${mode}/export-bundle`, {
+      snapshotId: nlmSnapshotId,
+      ...(nlmCompareBranch.trim() ? { compareBranch: nlmCompareBranch.trim() } : {}),
+    });
+    setNlmBusy(false);
+    if (!r.ok) {
+      toast.error(r.error || "Could not export bundle.");
+      return;
+    }
+    if (mode === "notebooklm") {
+      const files = (r.data["files"] as Array<{ name: string; title: string; content: string }>) || [];
+      const md = files.map((f) => `# Source: ${f.title} (${f.name})\n\n${f.content.trim()}\n`).join("\n---\n\n");
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${String(r.data["repoId"])}-${String(r.data["branch"]).replace(/[^a-zA-Z0-9._-]+/g, "_")}-notebooklm-sources.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${files.length} secret-masked NotebookLM Markdown sources.`);
+    } else {
+      const content = String(r.data["content"] || "");
+      const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = String(r.data["filename"] || "reo-ai-bundle.md");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported single-file Repomix AI bundle (~${String(r.data["estimatedTokens"] || 0)} tokens).`);
+    }
+  }
+
+  async function syncCommunityProvider(providerId: string) {
+    if (!nlmSnapshotId) {
+      toast.error("Scan a branch in Repo Library first.");
+      return;
+    }
+    setNlmBusy(true);
+    const r = await apiPost<{ ok: boolean; status: number; sourceCount: number; targetUrl: string }>(
+      `/api/knowledge-providers/${encodeURIComponent(providerId)}/sync`,
+      {
+        snapshotId: nlmSnapshotId,
+        ...(nlmCompareBranch.trim() ? { compareBranch: nlmCompareBranch.trim() } : {}),
+      },
+    );
+    setNlmBusy(false);
+    if (r.ok) {
+      toast.success(`Synced ${r.data.sourceCount} sources to ${providerId} (HTTP ${r.data.status}).`);
+    } else {
+      toast.error(r.error || `Could not sync to ${providerId}.`);
+    }
+  }
+
   const totalDiscoveredMcpTools = mcpServers.reduce((sum, s) => sum + s.discoveredTools.length, 0);
   const filteredActions = composioActions.filter(
     (a) =>
@@ -473,6 +711,11 @@ export function PluginsView() {
               <N8nLogo className="size-4" />
               n8n Automation
             </TabsTrigger>
+            <TabsTrigger value="notebooklm" className="gap-1.5">
+              <NotebookLmLogo className="size-4" />
+              Knowledge Hub
+              <Badge variant="secondary">{kpList.length}</Badge>
+            </TabsTrigger>
             <TabsTrigger value="team" className="gap-1.5">
               <Users className="size-3.5" />
               Team directory
@@ -482,7 +725,7 @@ export function PluginsView() {
         </div>
 
         <TabsContent value="plugins" className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="border-violet-500/20 bg-violet-500/5 py-3">
               <CardContent className="flex items-center justify-between gap-3 px-4">
                 <div className="flex items-center gap-2.5">
@@ -534,12 +777,29 @@ export function PluginsView() {
                 </Button>
               </CardContent>
             </Card>
+            <Card className="border-amber-500/20 bg-amber-500/5 py-3">
+              <CardContent className="flex items-center justify-between gap-3 px-4">
+                <div className="flex items-center gap-2.5">
+                  <NotebookLmLogo className="size-8 shrink-0" />
+                  <div>
+                    <div className="text-sm font-medium">NotebookLM &amp; Knowledge Hub</div>
+                    <div className="text-muted-foreground text-xs">
+                      {kpList.length} community connectors · {nlmSnapshots.length} snapshot(s)
+                    </div>
+                  </div>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => setActiveTab("notebooklm")}>
+                  Open
+                  <ArrowRight className="size-3.5" />
+                </Button>
+              </CardContent>
+            </Card>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {!loaded && [0, 1, 2].map((i) => <Skeleton key={i} className="h-48 w-full" />)}
             {plugins.map((p) => {
-              const dedicatedTab = p.id === "composio" || p.id === "n8n" || p.id === "mcp-hub" ? p.id : null;
+              const dedicatedTab = p.id === "composio" || p.id === "n8n" || p.id === "mcp-hub" || p.id === "notebooklm" ? p.id : null;
               return (
                 <Card key={p.id} className="min-w-0">
                   <CardHeader>
@@ -1084,6 +1344,301 @@ export function PluginsView() {
               </CardContent>
             </Card>
           )}
+        </TabsContent>
+
+        <TabsContent value="notebooklm" className="space-y-4">
+          {/* Active Snapshot & Offline Export Strip */}
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <Sparkles className="size-4 text-amber-500" />
+                    Community AI Notebooks, Local RAG &amp; Repo Knowledge Providers
+                  </CardTitle>
+                  <CardDescription>
+                    Even if you haven&apos;t tried these tools yet: REO pre-catalogs popular community platforms like Google NotebookLM, Open Notebook, AnythingLLM, Dify, RAGFlow, Obsidian Local REST, Outline Wiki, and Repomix — plus lets you link any custom HTTP webhook.
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="grid gap-3 md:grid-cols-[1fr_220px_auto_auto] md:items-end">
+              <div className="grid gap-1.5">
+                <Label htmlFor="kp-snapshot-select">Target Repo Library Snapshot</Label>
+                <Select value={nlmSnapshotId} onValueChange={setNlmSnapshotId} disabled={nlmSnapshots.length === 0}>
+                  <SelectTrigger id="kp-snapshot-select">
+                    <SelectValue placeholder="Scan a branch in Repo Library first..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {nlmSnapshots.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.repoId}@{s.branch} ({s.fileCount} files · {s.symbolCount} symbols)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="kp-compare-branch">Compare Base Branch (optional)</Label>
+                <Input
+                  id="kp-compare-branch"
+                  value={nlmCompareBranch}
+                  onChange={(e) => setNlmCompareBranch(e.target.value)}
+                  placeholder="e.g. main"
+                />
+              </div>
+              <Button type="button" variant="outline" onClick={() => void exportBundle("repomix-bundle")} disabled={!nlmSnapshotId || nlmBusy}>
+                <Download className="size-3.5" />
+                Repomix Single-File (.md)
+              </Button>
+              <Button type="button" onClick={() => void exportBundle("notebooklm")} disabled={!nlmSnapshotId || nlmBusy}>
+                <Download className="size-3.5" />
+                NotebookLM Pack (4 files)
+              </Button>
+            </CardContent>
+          </Card>
+
+          {/* Filter pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", "All Tools"],
+                ["notebook", "AI Notebooks"],
+                ["rag", "Local / Self-Hosted RAG"],
+                ["vault", "Obsidian Vault"],
+                ["wiki", "Team Wikis"],
+                ["bundle", "Offline Bundles"],
+                ["custom", "Custom Bridges"],
+              ] as const
+            ).map(([k, label]) => (
+              <Button
+                key={k}
+                type="button"
+                size="sm"
+                variant={kpFilter === k ? "default" : "outline"}
+                className="h-7 text-xs"
+                onClick={() => setKpFilter(k)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+            {/* Catalog Cards */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {kpList
+                .filter((kp) => kpFilter === "all" || kp.kind === kpFilter)
+                .map((kp) => {
+                  const selected = kp.id === kpSelectedId;
+                  return (
+                    <Card key={kp.id} className={selected ? "border-primary bg-primary/5" : ""}>
+                      <CardHeader className="pb-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <AppBrandIcon id={kp.id} className="size-7 shrink-0" />
+                            <div className="min-w-0">
+                              <CardTitle className="truncate text-sm">{kp.name}</CardTitle>
+                              <CardDescription className="truncate text-xs">{kp.tagline}</CardDescription>
+                            </div>
+                          </div>
+                          <Badge variant={kp.configured ? "default" : "secondary"} className="shrink-0 text-[10px]">
+                            {kp.supportsRemoteSync ? (kp.configured ? "Linked" : "Ready to link") : "Offline Ready"}
+                          </Badge>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-2 text-xs">
+                        <p className="text-muted-foreground leading-relaxed">{kp.description}</p>
+                        <div className="rounded-md bg-muted/50 px-2.5 py-1.5 text-[11px]">
+                          <span className="font-medium">Best for:</span> {kp.bestFor}
+                        </div>
+                        <div className="text-muted-foreground truncate font-mono text-[11px]">{kp.docsHint}</div>
+                      </CardContent>
+                      <CardFooter className="flex flex-wrap justify-between gap-2 pt-0">
+                        <Button type="button" size="sm" variant={selected ? "default" : "outline"} onClick={() => selectKnowledgeProvider(kp)}>
+                          {kp.supportsRemoteSync ? "Configure / Link" : "Inspect"}
+                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          {kp.supportsRemoteSync ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!nlmSnapshotId || !kp.endpoint || nlmBusy}
+                              onClick={() => void syncCommunityProvider(kp.id)}
+                            >
+                              <RefreshCw className={nlmBusy ? "size-3 animate-spin" : "size-3"} />
+                              Sync Snapshot
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!nlmSnapshotId || nlmBusy}
+                              onClick={() => void exportBundle("repomix-bundle")}
+                            >
+                              <Download className="size-3" />
+                              Download
+                            </Button>
+                          )}
+                          {!kp.builtin && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={`Delete ${kp.name}`}
+                              onClick={() => void deleteCustomProvider(kp.id)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </CardFooter>
+                    </Card>
+                  );
+                })}
+            </div>
+
+            {/* Right Panel: Selected Provider Linker + Custom Provider Builder */}
+            <div className="space-y-4">
+              {(() => {
+                const activeKp = kpList.find((x) => x.id === kpSelectedId) ?? kpList[0];
+                if (!activeKp) return null;
+                return (
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <div className="flex items-center gap-2.5">
+                        <AppBrandIcon id={activeKp.id} className="size-7 shrink-0" />
+                        <div>
+                          <CardTitle className="text-sm">Link {activeKp.name}</CardTitle>
+                          <CardDescription className="text-xs">{activeKp.docsHint}</CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      {!activeKp.supportsRemoteSync ? (
+                        <div className="space-y-3 text-xs">
+                          <p className="text-muted-foreground">
+                            This exporter runs 100% offline inside REO with secret masking applied and zero external keys needed.
+                          </p>
+                          <Button type="button" onClick={() => void exportBundle("repomix-bundle")} disabled={!nlmSnapshotId || nlmBusy}>
+                            <Download className="size-3.5" />
+                            Download Single-File AI Bundle
+                          </Button>
+                        </div>
+                      ) : (
+                        <form onSubmit={saveCommunityProviderConfig} className="space-y-3">
+                          <div className="grid gap-1.5">
+                            <Label htmlFor="kp-cfg-endpoint">Endpoint Base URL</Label>
+                            <Input
+                              id="kp-cfg-endpoint"
+                              value={kpEndpoint}
+                              onChange={(e) => setKpEndpoint(e.target.value)}
+                              placeholder={activeKp.defaultEndpoint || "https://... or http://127.0.0.1:..."}
+                            />
+                          </div>
+                          {activeKp.requiresWorkspaceId && (
+                            <div className="grid gap-1.5">
+                              <Label htmlFor="kp-cfg-ws">{activeKp.workspaceLabel || "Workspace / Dataset ID"}</Label>
+                              <Input
+                                id="kp-cfg-ws"
+                                value={kpWorkspace}
+                                onChange={(e) => setKpWorkspace(e.target.value)}
+                                placeholder="Slug, dataset id, notebook id, or Obsidian folder"
+                              />
+                            </div>
+                          )}
+                          <div className="grid gap-1.5">
+                            <Label htmlFor="kp-cfg-key">API Token ({activeKp.envVar})</Label>
+                            <Input
+                              id="kp-cfg-key"
+                              type="password"
+                              value={kpKey}
+                              onChange={(e) => setKpKey(e.target.value)}
+                              placeholder={activeKp.keySource ? "Stored securely (enter new value to rotate)" : "Optional Bearer / API key"}
+                            />
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="submit" size="sm">
+                              <KeyRound className="size-3.5" />
+                              Save Link
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!nlmSnapshotId || !kpEndpoint.trim() || nlmBusy}
+                              onClick={() => void syncCommunityProvider(activeKp.id)}
+                            >
+                              <RefreshCw className={nlmBusy ? "size-3.5 animate-spin" : "size-3.5"} />
+                              Sync Branch
+                            </Button>
+                            {activeKp.keySource === "stored" && (
+                              <Button type="button" size="sm" variant="ghost" onClick={() => void clearCommunityProviderKey(activeKp.id)}>
+                                Clear Key
+                              </Button>
+                            )}
+                          </div>
+                        </form>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    <Plus className="size-4" />
+                    Add Any Other Community Tool / Webhook
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Link Flowise, Langflow, Khoj, Onyx/Danswer, LibreChat, Qdrant bridge, or any HTTP service.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={addCustomProvider} className="space-y-2.5">
+                    <div className="grid gap-1">
+                      <Label htmlFor="custom-kp-name" className="text-xs">Tool Name</Label>
+                      <Input id="custom-kp-name" value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="e.g. Khoj / Onyx / Flowise" />
+                    </div>
+                    <div className="grid gap-1">
+                      <Label htmlFor="custom-kp-url" className="text-xs">Endpoint URL</Label>
+                      <Input id="custom-kp-url" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)} placeholder="http://127.0.0.1:42110/api/..." />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="grid gap-1">
+                        <Label htmlFor="custom-kp-auth" className="text-xs">Auth Header</Label>
+                        <Select value={customAuth} onValueChange={(v) => setCustomAuth(v as "bearer" | "x-api-key" | "none")}>
+                          <SelectTrigger id="custom-kp-auth" className="h-8 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="bearer">Bearer Token</SelectItem>
+                            <SelectItem value="x-api-key">x-api-key</SelectItem>
+                            <SelectItem value="none">None (localhost)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-1">
+                        <Label htmlFor="custom-kp-ws" className="text-xs">Target ID (opt.)</Label>
+                        <Input id="custom-kp-ws" value={customWorkspace} onChange={(e) => setCustomWorkspace(e.target.value)} placeholder="workspace/index" />
+                      </div>
+                    </div>
+                    <div className="grid gap-1">
+                      <Label htmlFor="custom-kp-key" className="text-xs">API Key (encrypted at rest, optional)</Label>
+                      <Input id="custom-kp-key" type="password" value={customKey} onChange={(e) => setCustomKey(e.target.value)} placeholder="Token" />
+                    </div>
+                    <Button type="submit" size="sm" className="w-full" disabled={!customName.trim() || !customUrl.trim()}>
+                      <Plus className="size-3.5" />
+                      Link Community Tool
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
         </TabsContent>
 
         <TabsContent value="team" className="space-y-4">

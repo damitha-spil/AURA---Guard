@@ -54,16 +54,19 @@ Do not commit or push unless the owner asks.
 |---|---|
 | `engine/src/ingest/` | read repos: commits, docs |
 | `engine/src/index/` | SQLite index (disposable), search, history, co-change, stale notes |
+| `engine/src/library/` | **Repo Knowledge Library**: read-only multi-branch scanner, symbol/route/doc/commit indexer, branch-switch deltas, grounded Q&A |
+| `engine/src/plugins/` | **Plugins & Connectors**: Composio (100+ OAuth apps), External MCP Hub (stdio/HTTP/SSE), Google NotebookLM, Community Knowledge Hub (`Open Notebook`, `AnythingLLM`, `Dify`, `RAGFlow`, `Obsidian REST`, `Outline`, `Repomix`, custom webhooks), n8n, MS Teams |
 | `engine/src/vault/` | note format, loading, checking, new notes |
 | `engine/src/mask/` | secret blocking, masking, egress audit |
 | `engine/src/guard/` | resource guard (pause during builds) |
-| `engine/src/mcp/` | read-only MCP server |
+| `engine/src/mcp/` | read-only / scoped MCP server (`49` dev/qa tools, `2` support tools) |
 | `engine/src/cli/` | `aura-guard` command line; words in `copy.ts` |
 | `engine/src/capture/` | read the capture spool, draft ai-log entries |
-| `engine/src/{review,qa,qe,prs,quiz,rules,logcheck,support}/` | roles, QA/DevSecOps, QE brain, and learning |
-| `engine/src/{chat,server}/` | chat server |
-| `web/` | the app (React, built to `web/dist`; the only UI) |
-| `src-tauri/` | Tauri 2 (Rust + WebView2) native desktop shell |
+| `engine/src/{agents,automation,learning,memory}/` | 12 specialist agents, parallel swarm, self-learning routing, automation harness, 3-layer QA memory, REO-created custom creations |
+| `engine/src/{review,qa,qe,prs,quiz,rules,logcheck,support,defects,followups,reports,steps,tools}/` | roles, QA/DevSecOps, QE brain, defect tracking, tools registry, and reporting |
+| `engine/src/{chat,server,brain,repos}/` | HTTP/NDJSON API server, multi-provider brain (`OPENAI_COMPAT` + CLIs), read-only safe git runner |
+| `web/` | the app (React 19, Vite, Tailwind v4, shadcn/ui, Three.js; built to `web/dist`; CSP-strict: no inline `style={{}}` in views) |
+| `src-tauri/` | Tauri 2 (Rust + WebView2) native desktop shell (`build.rs` watches `icons/icon.ico`) |
 | `bin/` | `aura-guard.mjs` CLI/UI entry + `win-uia-crawler.ps1` |
 | `extension/` | VS Code companion extension (own package) |
 | `plugin/` | Claude Code plugin |

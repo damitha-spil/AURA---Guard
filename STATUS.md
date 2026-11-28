@@ -63,16 +63,18 @@ Tests: 341 in 37 files in the engine plus 22 in the VS Code extension, all passi
 ## 4. Architecture as built
 
 ```
- INTERFACES   Tauri 2 Desktop + React 19 / shadcn/ui Web App (web/)
-              Workspace (3-column model picker, attachments, 3D bot) · QA Harness · Settings
-              CLI (aura-guard ...) - MCP server over stdio (dev/qa/support scopes)
+ INTERFACES   Tauri 2 Desktop (SPIL REO orange bot icon) + React 19 / shadcn/ui Web App (web/)
+              Workspace · Repo Library (NotebookLM-style studio) · Plugins & Knowledge Hub · QA Harness · Settings
+              CLI (aura-guard ...) - MCP server over stdio (49 dev/qa tools, 2 support tools)
               Claude Code plugin (marketplace + skills + commit hook)
- HARNESS      7 specialist agents (configurable prompts & budgets) · 3-layer QA memory
+ HARNESS      12 specialist agents + REO-created custom agents/tools/skills · 3-layer QA memory
               Automation triggers · execution checkpoints · Quality Gate verdicts
- BRAIN        Multi-provider CLI subscriptions (Antigravity, Claude, OpenCode) + API keys
+ BRAIN        Official CLI subscriptions (Antigravity, Claude, OpenCode) + Anthropic + 15 HTTPS OpenAI-compat providers
               (text-only: no tools, no MCP, empty temp folder); always behind masking
- SEARCH       FTS5 word search - history - co-change - stale notes - code graph
-              (graphify, local AST) - blast radius
+ KNOWLEDGE    Repo Knowledge Library (read-only branch snapshots + branch-switch deltas + grounded Q&A)
+              FTS5 word search · history · co-change · stale notes · code graph (graphify, local AST) · blast radius
+ CONNECTORS   Composio (100+ OAuth apps) · External MCP Hub · n8n · MS Teams · Google NotebookLM ·
+              Open Notebook · AnythingLLM · Dify · RAGFlow · Obsidian REST · Outline · Repomix · Custom Webhooks
  MEMORY       Obsidian vault (truth, git-versioned) + 3-layer QA memory + SQLite index
  INGEST       Aura + ERP-MCP git history and docs (read-only), Claude Code sessions,
               Azure DevOps & GitHub PR threads (read-only GET), the AI activity log
@@ -90,7 +92,7 @@ Tests: 341 in 37 files in the engine plus 22 in the VS Code extension, all passi
 
 ```
 engine/src/  agents automation brain capture chat cli defects followups graph guard
-             health index ingest logcheck mask mcp memory plugins prs qa qe quiz
+             health index ingest library logcheck mask mcp memory plugins prs qa qe quiz
              reports repos review roles rules server sessions steps support tools usage vault
 web/         React 19 + Vite + Tailwind v4 + shadcn/ui frontend (built to web/dist)
 src-tauri/   Tauri 2 (Rust + WebView2) desktop shell
@@ -121,11 +123,9 @@ propose|list|show|approve|dismiss|export`, `logcheck`, `support
 draft|list|export`, `daily`. Run with `npm run guard -- <cmd>` or
 `node bin/aura-guard.mjs <cmd>`.
 
-### MCP tools (read-only)
+### MCP tools (read-only / scoped)
 
-search_knowledge, get_doc, get_blast_radius, trace_history, co_changed,
-list_rules, stale_notes. The support scope gets only search_knowledge and
-get_doc, and only notes tagged customer_support.
+`49` tools exposed on `dev`/`qa` scopes (including `search_knowledge`, `get_doc`, `get_blast_radius`, `trace_history`, `co_changed`, `list_rules`, `stale_notes`, `repo_library_scan`, `repo_library_query`, `repo_branch_delta`, `notebooklm_sync`, `knowledge_provider_sync`, `composio_*`, `mcp_hub_call_tool`, `n8n_*`, `qa_*`, `sec_*`, `qe_*`, and `run_reo_composite_tool`). The `support` scope exposes only `search_knowledge` and `get_doc`, filtered strictly to notes tagged `customer_support`.
 
 ### Chat window
 

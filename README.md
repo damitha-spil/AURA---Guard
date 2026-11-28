@@ -51,11 +51,12 @@ npm run desktop:build           # builds a standalone Windows installer/executab
 
 | Layer | Technology | Role |
 |---|---|---|
-| Desktop Shell | **Tauri 2** (`src-tauri/`, Rust + WebView2) | Native window, process lifecycle, hidden Node sidecar |
-| Web App (`web/`) | **React 19 + Vite + Tailwind CSS v4 + shadcn/ui + Three.js + motion** | CSP-strict UI, 3-column model picker, file attachments, 3D bot, QA Harness & Settings |
-| Core Engine (`engine/`) | **Node.js 24+ TypeScript** (`--experimental-strip-types`) | Multi-provider brain (CLI subscriptions + encrypted API keys), HTTP/NDJSON + MCP server |
-| Knowledge & Memory | **SQLite (`node:sqlite` FTS5)** + Obsidian Vault + **3-Layer QA Memory** | Full-text search, AST code graph, project/execution/procedural memory |
-| Autonomous QA Harness | **Profiles + Triggers + Checkpoints + Quality Gate** | Per-agent budgets, event/cron hooks, baseline/completed checkpoints, `PASS`/`NEEDS_REVIEW`/`BLOCK_RELEASE` |
+| Desktop Shell | **Tauri 2** (`src-tauri/`, Rust + WebView2) | Native window (`SPIL REO` orange bot icon), process lifecycle, hidden Node sidecar |
+| Web App (`web/`) | **React 19 + Vite + Tailwind CSS v4 + shadcn/ui + Three.js + motion** | CSP-strict UI, **Repo Knowledge Library** (NotebookLM-style studio), **Plugins & Knowledge Hub**, 3-column model picker, attachments, 3D bot, QA Harness & Settings |
+| Core Engine (`engine/`) | **Node.js 24+ TypeScript** (`--experimental-strip-types`) | Multi-provider brain (CLI subscriptions + 15 HTTPS OpenAI-compat/Anthropic providers via OS keystore), read-only branch scanner, HTTP/NDJSON + MCP server (`49` dev/qa tools) |
+| Knowledge & Memory | **Repo Knowledge Library** + **SQLite (`node:sqlite` FTS5)** + Obsidian Vault + **3-Layer QA Memory** | Read-only per-branch codebase indexing (architecture, docs, symbols, routes, commits, branch-switch deltas), AST blast radius, grounded Q&A |
+| External Connectors | **Google NotebookLM · Open Notebook · AnythingLLM · Dify · RAGFlow · Obsidian REST · Outline · Repomix · Composio · n8n · External MCP Hub · MS Teams** | Secret-masked Markdown/Repomix exports, HTTP/REST sync, OAuth app toolkits, and external stdio/HTTP/SSE MCP bridging |
+| Autonomous QA Harness | **Profiles + Triggers + Checkpoints + Quality Gate** | 12 specialist agents + REO-created custom agents/tools/skills, self-learning routing, `PASS`/`NEEDS_REVIEW`/`BLOCK_RELEASE` |
 | UI & Desktop Drivers | **Windows UIA** (`win-uia-crawler.ps1`), `cua-driver`, **Playwright CDP** | Background/live desktop & web automation |
 
 ## Developer activity capture (VS Code)
@@ -74,9 +75,7 @@ plugin and extension ids still start with `aura-guard`, so existing setups keep 
 This repo is a Claude Code plugin marketplace (`spil-aura-tools`) with one
 plugin, `aura-guard`. It gives Claude Code:
 
-- the `aura-guard` MCP server (read-only): `search_knowledge`, `get_doc`,
-  `trace_history`, `co_changed`, `get_blast_radius`, `list_rules`,
-  `stale_notes`
+- the `aura-guard` MCP server (`49` read-only/advisory tools on `dev`/`qa` scopes, `2` customer-safe tools on `support` scope): including `search_knowledge`, `get_doc`, `trace_history`, `co_changed`, `get_blast_radius`, `list_rules`, `stale_notes`, `repo_library_scan`, `repo_library_query`, `repo_branch_delta`, `notebooklm_sync`, `knowledge_provider_sync`, `composio_*`, `mcp_hub_call_tool`, and `n8n_*`
 - skills: `ask-guard` (consult Guard before changing code) and `ai-log`
   (write the repo's AI activity log)
 - a commit hook that adds an entry to `ai-log/` after every `git commit` in

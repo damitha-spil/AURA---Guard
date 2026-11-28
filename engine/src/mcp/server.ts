@@ -548,6 +548,32 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
     toolName: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   });
+  registerReo("repo_library_scan", "Deep-scan a selected repository branch (read-only git objects) into REO's Repo Knowledge Library.", {
+    repoId: z.string(),
+    branch: z.string().optional(),
+  });
+  registerReo("repo_library_query", "Ask a grounded question against a scanned Repo Library snapshot with file, symbol, doc, and commit citations.", {
+    snapshotId: z.string(),
+    question: z.string(),
+  });
+  registerReo("repo_branch_delta", "Compare two repository branches (added/modified/deleted files, symbols, and Markdown docs) without switching checkouts.", {
+    repoId: z.string(),
+    fromBranch: z.string(),
+    toBranch: z.string(),
+  });
+  registerReo("notebooklm_sync", "Build a secret-masked Google NotebookLM Markdown Source Pack from a Repo Library snapshot or push it to a configured NotebookLM bridge.", {
+    snapshotId: z.string(),
+    title: z.string().optional(),
+    compareBranch: z.string().optional(),
+    syncRemote: z.boolean().optional(),
+  });
+  registerReo("knowledge_provider_sync", "Export a Repomix single-file AI bundle or sync a Repo Library snapshot to community providers (open-notebook, anythingllm, dify, obsidian-rest, outline, custom).", {
+    providerId: z.string(),
+    snapshotId: z.string(),
+    title: z.string().optional(),
+    compareBranch: z.string().optional(),
+    bundleOnly: z.boolean().optional(),
+  });
 
   return server;
 }

@@ -120,11 +120,36 @@ import {
   probeExternalMcpServer,
   upsertExternalMcpServer,
 } from "../plugins/mcp-hub.ts";
+import {
+  askRepoLibrary,
+  compareRepoBranches,
+  deleteRepoLibrarySnapshot,
+  getRepoLibrarySnapshot,
+  listRepoLibrarySnapshots,
+  scanRepoBranchToLibrary,
+} from "../library/repo-library.ts";
+import {
+  buildNotebookLmSourcePack,
+  getNotebookLmStatus,
+  notebookLmKeyStore,
+  syncSnapshotToNotebookLm,
+  validateNotebookLmEndpoint,
+} from "../plugins/notebooklm.ts";
+import {
+  addCustomKnowledgeProvider,
+  buildRepomixAiBundle,
+  configureKnowledgeProvider,
+  listKnowledgeProviders,
+  removeCustomKnowledgeProvider,
+  removeKnowledgeProviderKey,
+  syncSnapshotToKnowledgeProvider,
+} from "../plugins/knowledge-providers.ts";
+import type { KnowledgeAuthHeader } from "../plugins/knowledge-providers.ts";
 import { validateApiKey } from "../brain/keystore.ts";
 import { addFollowup, addTask, isItemId, listFollowups, listTasks, updateFollowup, updateTask } from "../followups/store.ts";
 import { getStepList, isStepListId, listStepLists, replayStepList, saveStepList, stepsFromRun } from "../steps/store.ts";
 import { digestModel, parseView, qaRunModel, renderReport } from "../reports/views.ts";
-import { describeBackends } from "../brain/select.ts";
+import { createBrain, describeBackends } from "../brain/select.ts";
 import { effectiveBrain } from "../brain/settings.ts";
 import type { CompleteFn } from "../brain/client.ts";
 import type { GuardConfig } from "../types.ts";
@@ -1792,6 +1817,253 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         return json(res, 200, { ok: true, result: await callExternalMcpTool(dcfg.dataDir, serverId, toolName, args) });
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : "External MCP tool call failed.");
+      }
+    }
+
+    if (path === "/api/repo-library" && method === "GET") {
+      return json(res, 200, { snapshots: listRepoLibrarySnapshots(dcfg.dataDir) });
+    }
+
+    if (path === "/api/repo-library/scan" && method === "POST") {
+      const body = await readJson(req);
+      const repoId = typeof body["repoId"] === "string" ? body["repoId"].trim() : "";
+      const branch = typeof body["branch"] === "string" ? body["branch"].trim() : undefined;
+      if (!repoId) throw new HttpError(400, "repoId is required.");
+      if (body["stream"] === false) {
+        try {
+          return json(res, 200, { ok: true, snapshot: scanRepoBranchToLibrary(dcfg, { repoId, ...(branch ? { branch } : {}) }) });
+        } catch (e) {
+          throw new HttpError(400, e instanceof Error ? e.message : "Could not scan branch.");
+        }
+      }
+      res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+      try {
+        const snapshot = scanRepoBranchToLibrary(
+          dcfg,
+          { repoId, ...(branch ? { branch } : {}) },
+          (ev) => {
+            if (ev.type !== "done") {
+              res.write(JSON.stringify(ev) + "\n");
+            }
+          },
+        );
+        res.write(JSON.stringify({ type: "done", snapshot }) + "\n");
+      } catch (e) {
+        res.write(JSON.stringify({ type: "error", error: e instanceof Error ? e.message : "Could not scan branch." }) + "\n");
+      }
+      return void res.end();
+    }
+
+    if (path === "/api/repo-library/diff" && method === "POST") {
+      const body = await readJson(req);
+      const repoId = typeof body["repoId"] === "string" ? body["repoId"].trim() : "";
+      const fromBranch = typeof body["fromBranch"] === "string" ? body["fromBranch"].trim() : "";
+      const toBranch = typeof body["toBranch"] === "string" ? body["toBranch"].trim() : "";
+      if (!repoId || !fromBranch || !toBranch) throw new HttpError(400, "repoId, fromBranch, and toBranch are required.");
+      try {
+        return json(res, 200, compareRepoBranches(dcfg, { repoId, fromBranch, toBranch }));
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not compare branches.");
+      }
+    }
+
+    if (path === "/api/repo-library/ask" && method === "POST") {
+      const body = await readJson(req);
+      const id = typeof body["id"] === "string" ? body["id"].trim() : "";
+      const question = typeof body["question"] === "string" ? body["question"].trim() : "";
+      const useModel = body["useModel"] === true;
+      if (!id || !question) throw new HttpError(400, "id and question are required.");
+      try {
+        const brain = useModel ? createBrain(dcfg) : null;
+        return json(
+          res,
+          200,
+          await askRepoLibrary(dcfg, {
+            id,
+            question,
+            useModel,
+            ...(brain ? { completeFn: brain.complete } : {}),
+          }),
+        );
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not query Repo Library.");
+      }
+    }
+
+    if (path === "/api/repo-library/export-notebooklm" && method === "POST") {
+      const body = await readJson(req);
+      const snapshotId = typeof body["snapshotId"] === "string" ? body["snapshotId"].trim() : "";
+      const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
+      if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      try {
+        return json(res, 200, buildNotebookLmSourcePack(dcfg, { snapshotId, ...(compareBranch ? { compareBranch } : {}) }));
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not build NotebookLM source pack.");
+      }
+    }
+
+    const repoLibMatch = /^\/api\/repo-library\/([a-z0-9_-]+)$/.exec(path);
+    if (repoLibMatch && method === "GET") {
+      const snap = getRepoLibrarySnapshot(dcfg.dataDir, repoLibMatch[1]!);
+      if (!snap) throw new HttpError(404, "Repo Library snapshot not found.");
+      return json(res, 200, { snapshot: snap });
+    }
+    if (repoLibMatch && method === "DELETE") {
+      if (!deleteRepoLibrarySnapshot(dcfg.dataDir, repoLibMatch[1]!)) throw new HttpError(404, "Repo Library snapshot not found.");
+      return json(res, 200, { ok: true });
+    }
+
+    if (path === "/api/notebooklm/status" && method === "GET") {
+      return json(res, 200, await getNotebookLmStatus(dcfg.dataDir));
+    }
+
+    if (path === "/api/notebooklm/key" && method === "PUT") {
+      const body = await readJson(req);
+      const endpoint = typeof body["endpoint"] === "string" ? body["endpoint"].trim() : "";
+      if (endpoint) {
+        try {
+          updatePlugin(dcfg.dataDir, "notebooklm", { endpoint: validateNotebookLmEndpoint(endpoint) });
+        } catch (e) {
+          throw new HttpError(400, e instanceof Error ? e.message : "Invalid NotebookLM bridge URL.");
+        }
+      }
+      if (body["key"] !== undefined && String(body["key"]).trim() !== "") {
+        const chk = validateApiKey(body["key"]);
+        if (!chk.ok) throw new HttpError(400, chk.error);
+        await notebookLmKeyStore(dcfg.dataDir).set(chk.key);
+        updatePlugin(dcfg.dataDir, "notebooklm", { hasCredential: true });
+      }
+      return json(res, 200, { ok: true, ...(await getNotebookLmStatus(dcfg.dataDir)) });
+    }
+
+    if (path === "/api/notebooklm/key" && method === "DELETE") {
+      await notebookLmKeyStore(dcfg.dataDir).remove();
+      updatePlugin(dcfg.dataDir, "notebooklm", { hasCredential: false });
+      return json(res, 200, { ok: true, ...(await getNotebookLmStatus(dcfg.dataDir)) });
+    }
+
+    if (path === "/api/notebooklm/sync" && method === "POST") {
+      const body = await readJson(req);
+      const snapshotId = typeof body["snapshotId"] === "string" ? body["snapshotId"].trim() : "";
+      const title = typeof body["title"] === "string" ? body["title"].trim() : undefined;
+      const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
+      if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      try {
+        return json(
+          res,
+          200,
+          await syncSnapshotToNotebookLm(dcfg, {
+            snapshotId,
+            ...(title ? { title } : {}),
+            ...(compareBranch ? { compareBranch } : {}),
+          }),
+        );
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not sync to NotebookLM.");
+      }
+    }
+
+    if (path === "/api/knowledge-providers" && method === "GET") {
+      return json(res, 200, { providers: await listKnowledgeProviders(dcfg.dataDir) });
+    }
+
+    if (path === "/api/knowledge-providers/custom" && method === "POST") {
+      const body = await readJson(req);
+      const name = typeof body["name"] === "string" ? body["name"].trim() : "";
+      const endpoint = typeof body["endpoint"] === "string" ? body["endpoint"].trim() : "";
+      const authHeader: KnowledgeAuthHeader =
+        body["authHeader"] === "x-api-key" || body["authHeader"] === "none" ? body["authHeader"] : "bearer";
+      try {
+        const provider = await addCustomKnowledgeProvider(dcfg.dataDir, {
+          name,
+          endpoint,
+          authHeader,
+          ...(typeof body["tagline"] === "string" ? { tagline: body["tagline"] } : {}),
+          ...(typeof body["description"] === "string" ? { description: body["description"] } : {}),
+          ...(typeof body["workspaceId"] === "string" ? { workspaceId: body["workspaceId"] } : {}),
+          ...(typeof body["apiKey"] === "string" && body["apiKey"].trim() ? { apiKey: body["apiKey"] } : {}),
+        });
+        return json(res, 201, { ok: true, provider });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not add custom knowledge provider.");
+      }
+    }
+
+    const kpDelCustomMatch = /^\/api\/knowledge-providers\/custom\/([a-z0-9-]+)$/.exec(path);
+    if (kpDelCustomMatch && method === "DELETE") {
+      try {
+        if (!(await removeCustomKnowledgeProvider(dcfg.dataDir, kpDelCustomMatch[1]!))) {
+          throw new HttpError(404, "Custom knowledge provider not found.");
+        }
+        return json(res, 200, { ok: true });
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not remove custom provider.");
+      }
+    }
+
+    const kpConfigMatch = /^\/api\/knowledge-providers\/([a-z0-9-]+)\/config$/.exec(path);
+    if (kpConfigMatch && method === "PUT") {
+      const body = await readJson(req);
+      const authHeader: KnowledgeAuthHeader | undefined =
+        body["authHeader"] === "x-api-key" || body["authHeader"] === "none" || body["authHeader"] === "bearer"
+          ? body["authHeader"]
+          : undefined;
+      try {
+        const provider = await configureKnowledgeProvider(dcfg.dataDir, kpConfigMatch[1]!, {
+          ...(typeof body["enabled"] === "boolean" ? { enabled: body["enabled"] } : {}),
+          ...(typeof body["endpoint"] === "string" ? { endpoint: body["endpoint"] } : {}),
+          ...(typeof body["workspaceId"] === "string" ? { workspaceId: body["workspaceId"] } : {}),
+          ...(authHeader ? { authHeader } : {}),
+          ...(typeof body["apiKey"] === "string" && body["apiKey"].trim() ? { apiKey: body["apiKey"] } : {}),
+        });
+        return json(res, 200, { ok: true, provider });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not save provider settings.");
+      }
+    }
+
+    const kpKeyDelMatch = /^\/api\/knowledge-providers\/([a-z0-9-]+)\/key$/.exec(path);
+    if (kpKeyDelMatch && method === "DELETE") {
+      await removeKnowledgeProviderKey(dcfg.dataDir, kpKeyDelMatch[1]!);
+      return json(res, 200, { ok: true });
+    }
+
+    const kpExportMatch = /^\/api\/knowledge-providers\/([a-z0-9-]+)\/export-bundle$/.exec(path);
+    if (kpExportMatch && method === "POST") {
+      const body = await readJson(req);
+      const snapshotId = typeof body["snapshotId"] === "string" ? body["snapshotId"].trim() : "";
+      const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
+      if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      try {
+        if (kpExportMatch[1] === "notebooklm") {
+          return json(res, 200, buildNotebookLmSourcePack(dcfg, { snapshotId, ...(compareBranch ? { compareBranch } : {}) }));
+        }
+        return json(res, 200, buildRepomixAiBundle(dcfg, { snapshotId, ...(compareBranch ? { compareBranch } : {}) }));
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not export bundle.");
+      }
+    }
+
+    const kpSyncMatch = /^\/api\/knowledge-providers\/([a-z0-9-]+)\/sync$/.exec(path);
+    if (kpSyncMatch && method === "POST") {
+      const body = await readJson(req);
+      const snapshotId = typeof body["snapshotId"] === "string" ? body["snapshotId"].trim() : "";
+      const title = typeof body["title"] === "string" ? body["title"].trim() : undefined;
+      const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
+      if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      try {
+        return json(
+          res,
+          200,
+          await syncSnapshotToKnowledgeProvider(dcfg, kpSyncMatch[1]!, {
+            snapshotId,
+            ...(title ? { title } : {}),
+            ...(compareBranch ? { compareBranch } : {}),
+          }),
+        );
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message : "Could not sync to community provider.");
       }
     }
 

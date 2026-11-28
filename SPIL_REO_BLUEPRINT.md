@@ -162,7 +162,9 @@ Each sub-agent is defined as a declarative config (`roles/agents/<id>.json`) wit
   - **Composio:** Connect Composio API key to unlock 100+ OAuth-managed toolkits (Jira, Linear, Slack, GitHub, Notion, Google Workspace) and expose selected actions into REO's **Tool Library**.
   - **Microsoft Teams:** Incoming Webhooks, Power Automate Workflow URL, or Microsoft Graph / Teams Bot credentials to send Defect Reports and direct messages to mapped engineers.
   - **Azure DevOps / GitHub:** Read-only PR diff & thread sync, work-item draft export.
-  - **MCP Server Hub:** Add external stdio/SSE MCP servers (auto-discovers tools into Tool Library) + view connection string to plug REO's MCP server into Claude Code / VS Code / Cursor.
+  - **MCP Server Hub:** Add external stdio/HTTP/SSE MCP servers (including community presets like `Context7 Docs`, `Repomix`, `Memory`, `Sequential Thinking`, `GitHub`, `Playwright`, `Filesystem`, `Postgres`) + expose REO's 49 MCP tools to Claude Code / VS Code / Cursor.
+  - **Google NotebookLM & Community Knowledge Hub:** Export secret-masked Markdown Source Packs or single-file Repomix AI bundles, and link community platforms including `Google NotebookLM`, `Open Notebook (OSS)`, `AnythingLLM`, `Dify Knowledge Base`, `RAGFlow`, `Obsidian Local REST API`, `Outline Wiki`, or any custom HTTP/Webhook bridge directly with scanned **Repo Knowledge Library** branch snapshots.
+  - **n8n Automation:** Discover workflows, inspect executions, and dispatch webhook triggers.
   - **Local Automation Drivers:** Live health cards for `Windows UIA Crawler`, `Playwright CDP`, and `CUA Driver`.
 - **Section 4.2 — Plugin Configuration Drawer:**
   - Encrypted API key / OAuth setup (Windows DPAPI, never plaintext).
@@ -185,9 +187,19 @@ Each sub-agent is defined as a declarative config (`roles/agents/<id>.json`) wit
 
 ---
 
-### Page 7: Settings (`Settings`)
-1. **Appearance & Themes:** Light / Dark / System mode, Theme preset (`Emerald Clean`, `Zinc`, `Cosmic Dark`), font density, reduced motion.
-2. **AI Models & Keys:** Backend selection (`Claude API`, `Claude CLI Plan`, `Local Ollama/llama.cpp`), encrypted DPAPI API key store, per-agent model overrides, `Test Model` button.
+### Page 7: Repo Knowledge Library (`Repo Library`)
+- **Read-Only Multi-Branch Scanner:** Scans any selected repository branch via git objects (`git ls-tree`/`git show`/`git log` — never switches checkout) with live NDJSON progress and secret masking.
+- **NotebookLM-Style Studio (`RepoLibraryView.tsx`):**
+  - Left source rail (`Branch Notebooks`, filterable `Docs`, `Code Files`, `Symbols`, `Commits`)
+  - Center workspace (`Studio Guide`, `Ask Notebook` grounded Q&A with clickable citations and optional AI synthesis, `Features & Routes`, `Functions & Symbols`, `Commits`)
+  - Right inspector (**Branch Switch Delta** comparing any two branches + **Source Reader**)
+  - Direct **Repomix Bundle** download, **NotebookLM 4-File Pack** export, and 1-click sync to linked Knowledge Hub providers.
+
+---
+
+### Page 8: Settings (`Settings`)
+1. **Appearance & Themes:** Light / Dark / System mode, Theme preset, radius density, reduced motion.
+2. **AI Models & Keys:** Backend selection (Official CLI subscriptions `Antigravity`, `Claude`, `OpenCode` + `Anthropic API` + 15 HTTPS OpenAI-compatible community providers including `Perplexity`, `Together`, `Fireworks`, `Cerebras`, `Hugging Face`, `NVIDIA NIM`, `Ollama Cloud`), encrypted DPAPI API key store, per-agent model overrides, `Test Model` button.
 3. **Team Directory & MS Teams Routing:** Map engineers (`Display Name`, `Git Author / Email`, `Role / Module Ownership`, `MS Teams User ID / Email or Channel Webhook`), default report template, *"Always ask before sending Teams messages"* (ON by default).
 4. **Projects & Repositories:** Local repo paths (`guard.config.local.json`), default branches, allowed localhost test URLs, allowed Windows UIA window titles.
 5. **Security & Guardrails:** Secret masking status & test button, read-only repo lock, ERP write block status, resource guard memory threshold.

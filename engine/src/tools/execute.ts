@@ -3,6 +3,9 @@
 import type { GuardConfig } from "../types.ts";
 import { composioExecuteAction, composioListConnections } from "../plugins/composio.ts";
 import { callExternalMcpTool } from "../plugins/mcp-hub.ts";
+import { buildNotebookLmSourcePack, syncSnapshotToNotebookLm } from "../plugins/notebooklm.ts";
+import { buildRepomixAiBundle, syncSnapshotToKnowledgeProvider } from "../plugins/knowledge-providers.ts";
+import { askRepoLibrary, compareRepoBranches, scanRepoBranchToLibrary } from "../library/repo-library.ts";
 import { apiHurlRunner, apiSchemathesisFuzz, qaK6SmokeLoad } from "../qa/api_and_load.ts";
 import { secDependencyCves, secGitleaksHistory, secNucleiLocal, secSemgrepScan } from "../qa/devsecops_suite.ts";
 import { qaA11yTreeSnapshot, qaAxeAudit, qaLighthouseBudget, qaVisionGroundScreen, qaVisualDiff } from "../qa/visual_and_a11y.ts";
@@ -126,6 +129,55 @@ export async function executeReoTool(
         str(args["toolName"]) ?? "",
         args["args"] && typeof args["args"] === "object" ? (args["args"] as Record<string, unknown>) : {},
       );
+    case "repo_library_scan":
+      return scanRepoBranchToLibrary(cfg, {
+        repoId: str(args["repoId"]) ?? "",
+        ...(str(args["branch"]) ? { branch: str(args["branch"]) } : {}),
+      });
+    case "repo_library_query":
+      return askRepoLibrary(cfg, {
+        id: str(args["snapshotId"]) ?? "",
+        question: str(args["question"]) ?? "",
+      });
+    case "repo_branch_delta":
+      return compareRepoBranches(cfg, {
+        repoId: str(args["repoId"]) ?? "",
+        fromBranch: str(args["fromBranch"]) ?? "main",
+        toBranch: str(args["toBranch"]) ?? "HEAD",
+      });
+    case "notebooklm_sync": {
+      const snapshotId = str(args["snapshotId"]) ?? "";
+      const compareBranch = str(args["compareBranch"]);
+      const title = str(args["title"]);
+      if (bool(args["syncRemote"])) {
+        return syncSnapshotToNotebookLm(cfg, {
+          snapshotId,
+          ...(title ? { title } : {}),
+          ...(compareBranch ? { compareBranch } : {}),
+        });
+      }
+      return buildNotebookLmSourcePack(cfg, {
+        snapshotId,
+        ...(compareBranch ? { compareBranch } : {}),
+      });
+    }
+    case "knowledge_provider_sync": {
+      const providerId = str(args["providerId"]) ?? "repomix-bundle";
+      const snapshotId = str(args["snapshotId"]) ?? "";
+      const compareBranch = str(args["compareBranch"]);
+      const title = str(args["title"]);
+      if (providerId === "repomix-bundle" || bool(args["bundleOnly"])) {
+        return buildRepomixAiBundle(cfg, {
+          snapshotId,
+          ...(compareBranch ? { compareBranch } : {}),
+        });
+      }
+      return syncSnapshotToKnowledgeProvider(cfg, providerId, {
+        snapshotId,
+        ...(title ? { title } : {}),
+        ...(compareBranch ? { compareBranch } : {}),
+      });
+    }
     default:
       if (toolId.startsWith("mcp__")) {
         const rest = toolId.slice("mcp__".length);
