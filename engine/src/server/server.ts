@@ -184,6 +184,7 @@ import { isChatId, maskForStorage, WITHHELD } from "../chat/store.ts";
 import { addPrompt, listPrompts, removePrompt } from "../chat/prompts.ts";
 import { decideRoute, lastQaResult, routeQa } from "../chat/qa-route.ts";
 import { detectFullQa } from "../chat/full-qa-intent.ts";
+import { askAiAboutFailure, explainFailure } from "../qa/defect-insight.ts";
 import { checkTools, runSetup, SetupRefused, validateSetupNames } from "../health/tools.ts";
 import type { HealthToolsDeps } from "../health/tools.ts";
 import { FullQaBusy, runFullAppQa } from "../qa/full-qa.ts";
@@ -2201,6 +2202,19 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         lock.release();
       }
       return void res.end();
+    }
+    // One failure explained from the saved run and a read-only code search; /ai asks the model, only on request.
+    const fullFail = /^\/api\/qa\/full\/([^/]+)\/failures\/([A-Za-z0-9_-]{1,40})(\/ai)?$/.exec(path);
+    if (fullFail && method === (fullFail[3] ? "POST" : "GET")) {
+      const run = getFullQaRun(dcfg.dataDir, fullFail[1]!);
+      const insight = run ? explainFailure(dcfg, run, fullFail[2]!) : null;
+      if (!run || !insight) throw new HttpError(404, "No such Full QA failure.");
+      if (!fullFail[3]) return json(res, 200, { insight });
+      try {
+        return json(res, 200, { answer: await askAiAboutFailure(deps.complete, run, fullFail[2]!, insight) });
+      } catch (e) {
+        throw new HttpError(400, e instanceof Error ? e.message.split("\n")[0]! : "The AI could not answer.");
+      }
     }
     const fullRun = /^\/api\/qa\/full\/([^/]+)$/.exec(path);
     if (fullRun && method === "GET") {

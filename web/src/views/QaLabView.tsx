@@ -152,7 +152,7 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
   const [selectorsJson, setSelectorsJson] = React.useState('{\n  "primaryBtn": "[data-testid=\'new-order-btn\']"\n}');
   const [steps, setSteps] = React.useState<AppQaStepDraft[]>(DEFAULT_STEPS);
   const [autoGoal, setAutoGoal] = React.useState("Explore visible buttons, verify forms/modals respond cleanly, and capture evidence");
-  const [autoMaxSteps, setAutoMaxSteps] = React.useState("10");
+  const [autoMaxSteps, setAutoMaxSteps] = React.useState("60");
   const [safeMode, setSafeMode] = React.useState(true);
   const [includeInputs, setIncludeInputs] = React.useState(true);
   const [checkDiagnostics, setCheckDiagnostics] = React.useState(true);
@@ -258,7 +258,10 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
           ? { suiteId }
           : { suite: { name: suiteName.trim() || "Inline QA Suite", serverId: selectedServerId, selectors, steps } },
         (ev) => {
-          if (ev["type"] === "step" && ev["outcome"]) {
+          if (ev["type"] === "waiting") {
+            if (typeof ev["message"] === "string") toast.warning(ev["message"], { id: "qa-waiting", duration: Infinity });
+            else toast.dismiss("qa-waiting");
+          } else if (ev["type"] === "step" && ev["outcome"]) {
             setLiveSteps((prev) => [...prev, ev["outcome"] as StepOutcome]);
           } else if (ev["type"] === "done" && ev["result"]) {
             const res = ev["result"] as { ok: boolean; passed: number; failed: number };
@@ -322,6 +325,7 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
       if ((e as Error)?.name === "AbortError") toast.message("Autonomous QA stopped.");
     } finally {
       autoAbortRef.current = null;
+      toast.dismiss("qa-waiting");
       setBusy(false);
     }
   }
@@ -636,6 +640,8 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
                           <SelectItem value="10">10 steps</SelectItem>
                           <SelectItem value="15">15 steps</SelectItem>
                           <SelectItem value="25">25 steps</SelectItem>
+                          <SelectItem value="60">60 steps (visits more pages)</SelectItem>
+                          <SelectItem value="150">150 steps (all pages)</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>

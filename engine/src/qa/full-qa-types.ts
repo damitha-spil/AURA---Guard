@@ -27,11 +27,15 @@ export interface SnapEl {
   ref?: string; tag: string; type?: string; testId?: string; role?: string; ariaLabel?: string; name?: string;
   text?: string; placeholder?: string; href?: string; disabled?: boolean; inDialog?: boolean; labelled?: boolean;
   hidden?: boolean; hiddenReason?: string; selector?: string;
+  /** Set by the app: a row of a repeating list, or part of the sidebar that every page shows. */
+  list?: string; shared?: boolean;
   x?: number; y?: number; w?: number; h?: number;
 }
 export interface Snap {
   route: string; title: string; routes: string[]; dialogOpen: boolean; count: number; truncated: boolean;
   elements: SnapEl[]; duplicateIds: string[]; legacy: boolean;
+  /** Set by apps that can tell: a sign-in is on screen. */
+  signIn?: boolean;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : undefined);
@@ -41,22 +45,25 @@ export function resultText(res: unknown): string {
   return Array.isArray(c) ? c.map((x) => x?.text ?? "").join("\n") : typeof res === "string" ? res : "";
 }
 
+/** The page without the hash prefix: "#/settings/ai" and "settings/ai" are the same page. */
+export const pageName = (route: string): string => route.replace(/^#\/?/, "");
+
 /** Reads a ui_snapshot result: structuredContent when present, else the old `Route: #/x` plus tag lines. */
 export function parseSnapshot(res: unknown): Snap {
   const sc = (res as { structuredContent?: Record<string, unknown> } | null)?.structuredContent;
   if (sc && Array.isArray(sc["elements"])) {
     const elements: SnapEl[] = (sc["elements"] as Record<string, unknown>[]).filter((e) => e && typeof e === "object").map((e) => {
       const o: SnapEl = { tag: String(e["tag"] ?? "div").toLowerCase() };
-      for (const k of ["ref", "type", "testId", "role", "ariaLabel", "name", "text", "placeholder", "href", "hiddenReason"] as const) { const v = str(e[k]); if (v) o[k] = v; }
-      for (const k of ["disabled", "inDialog", "labelled", "hidden"] as const) if (typeof e[k] === "boolean") o[k] = e[k] as boolean;
+      for (const k of ["ref", "type", "testId", "role", "ariaLabel", "name", "text", "placeholder", "href", "hiddenReason", "list"] as const) { const v = str(e[k]); if (v) o[k] = v; }
+      for (const k of ["disabled", "inDialog", "labelled", "hidden", "shared"] as const) if (typeof e[k] === "boolean") o[k] = e[k] as boolean;
       for (const k of ["x", "y", "w", "h"] as const) if (typeof e[k] === "number") o[k] = e[k] as number;
       return o;
     });
     const strings = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.filter((r): r is string => typeof r === "string").slice(0, max) : []);
     return {
-      route: str(sc["route"]) ?? "", title: str(sc["title"]) ?? "", routes: strings(sc["routes"], 200),
+      route: pageName(str(sc["route"]) ?? ""), title: str(sc["title"]) ?? "", routes: [...new Set(strings(sc["routes"], 200).map(pageName).filter(Boolean))],
       dialogOpen: sc["dialogOpen"] === true, count: typeof sc["count"] === "number" ? sc["count"] : elements.length,
-      truncated: sc["truncated"] === true, elements, duplicateIds: strings(sc["duplicateIds"], 50), legacy: false,
+      truncated: sc["truncated"] === true, ...(typeof sc["signIn"] === "boolean" ? { signIn: sc["signIn"] } : {}), elements, duplicateIds: strings(sc["duplicateIds"], 50), legacy: false,
     };
   }
   const text = resultText(res);
@@ -199,6 +206,8 @@ export type FullQaEvent =
   | { kind: "action"; action: FullQaAction }
   | { kind: "route"; route: RouteCoverage }
   | { kind: "failure"; failure: FullQaFailure }
+  /** The run waits for the owner (a sign-in). null when it goes on. */
+  | { kind: "waiting"; message: string | null }
   | { kind: "done"; result: FullQaResult };
 
 export const FULL_QA_NOTICE =

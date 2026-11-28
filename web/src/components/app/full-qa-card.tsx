@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAppearance } from "@/lib/appearance";
+import { FailureInsight } from "@/components/app/failure-insight";
 import { fullQaPictureUrl } from "@/lib/full-qa";
 import type { FqAction, FqFailure, FqPhase, FqView } from "@/lib/full-qa";
 import { cn } from "@/lib/utils";
@@ -80,7 +81,7 @@ function ActionRow({ a }: { a: FqAction }) {
   );
 }
 
-function FailureRow({ f }: { f: FqFailure }) {
+function FailureRow({ f, runId }: { f: FqFailure; runId: string }) {
   return (
     <Collapsible className="rounded-md border px-3 py-2">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 text-left text-sm">
@@ -91,6 +92,8 @@ function FailureRow({ f }: { f: FqFailure }) {
         {f.confirmedBy && <Badge variant="outline">{f.confirmedBy}</Badge>}
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 text-sm">
+        {/* Loaded when the row is opened. The saved run is needed, so not while it is still running. */}
+        {runId && <FailureInsight runId={runId} failureId={f.id} />}
         <div><span className="text-muted-foreground">Expected: </span>{f.expected}</div>
         <div><span className="text-muted-foreground">Actual: </span>{f.actual}</div>
         {f.reproSteps && f.reproSteps.length > 0 && (
@@ -147,6 +150,9 @@ export function FullQaCard({ view, running, onStop, onRerun }: { view: FqView; r
             {!running && onRerun && <Button type="button" size="sm" variant="outline" onClick={() => onRerun(view.app)}><RotateCcw aria-hidden className="size-3.5" />Run again</Button>}
           </div>
         </div>
+        {running && view.waiting && (
+          <div role="alert" className="border-primary bg-primary/10 rounded-md border px-3 py-2 text-sm font-medium">{view.waiting}</div>
+        )}
         {view.notice && (
           <div role="note" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
             <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -182,7 +188,7 @@ export function FullQaCard({ view, running, onStop, onRerun }: { view: FqView; r
 
         {view.failures.length > 0 && (
           <Section title="Failures" count={view.failures.length} defaultOpen>
-            <Fold items={view.failures} label="failures" render={(f) => <FailureRow key={f.id} f={f} />} />
+            <Fold items={view.failures} label="failures" render={(f) => <FailureRow key={f.id} f={f} runId={running ? "" : view.runId} />} />
           </Section>
         )}
 

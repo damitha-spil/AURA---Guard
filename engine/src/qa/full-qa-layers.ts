@@ -26,6 +26,9 @@ import type { Attached } from "./harness.ts";
 import { OWN_WINDOW_TITLE } from "./safety.ts";
 import type { ForbiddenList } from "./safety.ts";
 
+/** Where the app's `npm run dev:qa` opens its debugging port. This computer only. */
+export const DEV_QA_CDP_URL = "http://127.0.0.1:9222";
+
 export interface LayerResult {
   status: FullQaPhase["status"];
   reason?: string;
@@ -83,7 +86,11 @@ export interface CdpSink {
 /** Whether CDP can be used; otherwise the exact steps. */
 export async function cdpAvailability(env: NodeJS.ProcessEnv, probe: typeof probeCdp = probeCdp): Promise<{ url: string } | { reason: string }> {
   const url = env[CDP_ENV];
-  if (!url) return { reason: `No app debugging port is set. ${cdpHowTo().join(" ")}` };
+  if (!url) {
+    try { await probe(DEV_QA_CDP_URL); return { url: DEV_QA_CDP_URL }; } catch {
+      return { reason: "No app debugging port is open. Close Aura, then start it with `npm run dev:qa` in the app's folder instead of the usual dev command (it opens --remote-debugging-port=9222) and run Full QA again." };
+    }
+  }
   try { await probe(url); return { url }; } catch (e) { return { reason: `${(e as Error).message} ${cdpHowTo(url).join(" ")}` }; }
 }
 
