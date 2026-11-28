@@ -1,0 +1,38 @@
+{
+ "tool": "get_window_state",
+ "args": {
+  "pid": 21936,
+  "window_id": 4261412,
+  "include_screenshot": false
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "window_id=4261412 pid=21936 elements=9 snapshot_id=s00000001 ui_tree_revision=1795900763017311\nelement_token for row [N] = s00000001:N (row [1] is \"s00000001:1\")\n\n- Window \"REOCUA Probe Form\"\n  - Text \"probe label\"\n  - [0] Edit \"probe label\" [id=tb actions=[set_value]]\n  - [1] Button \"Show message\" [id=btnMsg actions=[invoke]]\n  - [2] Button \"Pick file\" [id=btnFile actions=[invoke]]\n  - [3] Button \"Plain\" [id=btnPlain actions=[invoke]]\n  - [4] TitleBar [value=\"REOCUA Probe Form\" actions=[set_value]]\n    - MenuBar \"System\"\n      - [5] MenuItem \"System\" [actions=[expand]]\n    - [6] Button \"Minimize\" [actions=[invoke]]\n    - [7] Button \"Maximize\" [actions=[invoke]]\n    - [8] Button \"Close\" [actions=[invoke]]\n"
+   }
+  ],
+  "structuredContent": {
+   "app_name": "powershell.exe",
+   "element_count": 9,
+   "elements_complete": true,
+   "pid": 21936,
+   "returned_element_count": 9,
+   "snapshot_id": "s00000001",
+   "timeout_ms": 1000,
+   "total_element_count": 9,
+   "tree_format": "markdown",
+   "tree_markdown": "- Window \"REOCUA Probe Form\"\n  - Text \"probe label\"\n  - [0] Edit \"probe label\" [id=tb actions=[set_value]]\n  - [1] Button \"Show message\" [id=btnMsg actions=[invoke]]\n  - [2] Button \"Pick file\" [id=btnFile actions=[invoke]]\n  - [3] Button \"Plain\" [id=btnPlain actions=[invoke]]\n  - [4] TitleBar [value=\"REOCUA Probe Form\" actions=[set_value]]\n    - MenuBar \"System\"\n      - [5] MenuItem \"System\" [actions=[expand]]\n    - [6] Button \"Minimize\" [actions=[invoke]]\n    - [7] Button \"Maximize\" [actions=[invoke]]\n    - [8] Button \"Close\" [actions=[invoke]]\n",
+   "truncated": false,
+   "ui_tree_revision": 1795900763017311,
+   "window_bounds": {
+    "height": 413,
+    "width": 626,
+    "x": 207,
+    "y": 120
+   },
+   "window_id": 4261412,
+   "window_title": "REOCUA Probe Form"
+  }
+ }
+}

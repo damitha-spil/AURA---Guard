@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   Code2,
+  Copy,
   Download,
   FileCode2,
   FileText,
@@ -14,12 +15,15 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings2,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { NotebookLmLogo } from "@/components/app/connector-icons";
-import { EmptyState, Page, PageHeader } from "@/components/app/page";
+import { EmptyState, PageHeader, StatCard } from "@/components/app/page";
+import { SafeText } from "@/components/app/safe-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +35,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
 import type { Branch, Repo } from "@/lib/repos";
+import { cn } from "@/lib/utils";
 
 interface LibrarySymbol {
   name: string;
@@ -150,10 +155,10 @@ interface NotebookLmExportPack {
 }
 
 type SourceItem =
-  | { kind: "doc"; title: string; subtitle: string; doc: LibraryDoc }
-  | { kind: "file"; title: string; subtitle: string; file: LibraryFileEntry }
-  | { kind: "symbol"; title: string; subtitle: string; symbol: LibrarySymbol }
-  | { kind: "commit"; title: string; subtitle: string; commit: LibraryCommit };
+  | { kind: "doc"; id: string; title: string; subtitle: string; doc: LibraryDoc }
+  | { kind: "file"; id: string; title: string; subtitle: string; file: LibraryFileEntry }
+  | { kind: "symbol"; id: string; title: string; subtitle: string; symbol: LibrarySymbol }
+  | { kind: "commit"; id: string; title: string; subtitle: string; commit: LibraryCommit };
 
 const STARTER_QUESTIONS = [
   "Summarize overall architecture and key modules",
@@ -161,6 +166,32 @@ const STARTER_QUESTIONS = [
   "Explain major functions, classes, and components",
   "What changed in the latest commits on this branch?",
 ] as const;
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function formatShortDate(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  return new Date(ts).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function copyText(text: string, label: string) {
+  navigator.clipboard.writeText(text).then(
+    () => toast.success(`${label} copied`),
+    () => toast.error("Could not copy."),
+  );
+}
 
 function downloadMarkdownPack(pack: NotebookLmExportPack) {
   const combined = pack.files
@@ -193,7 +224,7 @@ export function RepoLibraryView({
   const [snapshots, setSnapshots] = React.useState<RepoBranchSnapshotSummary[]>([]);
   const [activeId, setActiveId] = React.useState("");
   const [snapshot, setSnapshot] = React.useState<RepoBranchSnapshot | null>(null);
-  const [nlmStatus, setNlmStatus] = React.useState<NotebookLmStatus | null>(null);
+  const [_nlmStatus, setNlmStatus] = React.useState<NotebookLmStatus | null>(null);
   const [kpList, setKpList] = React.useState<Array<{ id: string; name: string; supportsRemoteSync: boolean; configured: boolean; endpoint: string }>>([]);
   const [targetKpId, setTargetKpId] = React.useState("notebooklm");
 
@@ -204,7 +235,6 @@ export function RepoLibraryView({
 
   // Studio tabs & filters
   const [studioTab, setStudioTab] = React.useState("overview");
-  const [inspectorTab, setInspectorTab] = React.useState("delta");
   const [sourceKind, setSourceKind] = React.useState<"all" | "docs" | "files" | "symbols" | "commits">("all");
   const [sourceFilter, setSourceFilter] = React.useState("");
   const [symbolFilter, setSymbolFilter] = React.useState("");
@@ -231,15 +261,11 @@ export function RepoLibraryView({
     }
     setLoadingSnap(true);
     const r = await apiGet<{ snapshot: RepoBranchSnapshot }>(`/api/repo-library/${encodeURIComponent(id)}`);
-    setLoadingSnap(true);
     setLoadingSnap(false);
     if (r.ok && r.data.snapshot) {
       setSnapshot(r.data.snapshot);
       setActiveId(r.data.snapshot.id);
-      if (r.data.snapshot.docs[0]) {
-        const d = r.data.snapshot.docs[0];
-        setSelectedSource({ kind: "doc", title: d.title, subtitle: d.path, doc: d });
-      }
+      setSelectedSource(null);
     }
   }, []);
 
@@ -303,7 +329,6 @@ export function RepoLibraryView({
     };
   }, [initialBranch, initialRepoId, repoId]);
 
-  // Detect branch changes against scanned snapshots and prompt seamless delta/update
   function onSelectBranch(nextBranch: string) {
     const previous = prevBranchRef.current || snapshot?.branch || selectedBranch;
     setSelectedBranch(nextBranch);
@@ -312,10 +337,10 @@ export function RepoLibraryView({
       setToBranch(nextBranch);
       const matchingSnap = snapshots.find((s) => s.repoId === repoId && s.branch === nextBranch);
       if (matchingSnap) {
-        setBranchNotice(`Branch switched ${previous} -> ${nextBranch}. Loaded indexed snapshot; click Compare to inspect branch delta or Re-scan to refresh.`);
+        setBranchNotice(`Branch changed from ${previous} to ${nextBranch}. Loaded its saved notebook — compare changes or re-scan to update.`);
         void loadSnapshot(matchingSnap.id);
       } else {
-        setBranchNotice(`Branch switched ${previous} -> ${nextBranch}. No Repo Library snapshot yet for "${nextBranch}". Click Scan Branch or Compare Branches.`);
+        setBranchNotice(`Branch changed from ${previous} to ${nextBranch}. Scan "${nextBranch}" to index it or compare branches directly.`);
       }
     }
     prevBranchRef.current = nextBranch;
@@ -328,7 +353,7 @@ export function RepoLibraryView({
     }
     setScanning(true);
     setScanPct(5);
-    setScanDetail(`Scanning ${targetRepo}@${targetBranch || "HEAD"}...`);
+    setScanDetail(`Scanning ${targetRepo} (${targetBranch || "HEAD"})...`);
     let latestSnap: RepoBranchSnapshot | null = null;
     try {
       await streamNdjson(
@@ -352,10 +377,8 @@ export function RepoLibraryView({
         setSnapshot(snap);
         setActiveId(snap.id);
         setBranchNotice(null);
+        setSelectedSource(null);
         prevBranchRef.current = snap.branch;
-        if (snap.docs[0]) {
-          setSelectedSource({ kind: "doc", title: snap.docs[0].title, subtitle: snap.docs[0].path, doc: snap.docs[0] });
-        }
         toast.success(`Scanned ${snap.repoId}@${snap.branch} (${snap.fileCount} files, ${snap.symbolCount} symbols)`);
         const libRes = await apiGet<{ snapshots: RepoBranchSnapshotSummary[] }>("/api/repo-library");
         if (libRes.ok && Array.isArray(libRes.data.snapshots)) setSnapshots(libRes.data.snapshots);
@@ -379,7 +402,7 @@ export function RepoLibraryView({
     setComparing(false);
     if (r.ok) {
       setDelta(r.data);
-      setInspectorTab("delta");
+      setStudioTab("delta");
     } else {
       toast.error(r.error || "Could not compare branches.");
     }
@@ -490,6 +513,7 @@ export function RepoLibraryView({
       if (activeId === id) {
         setActiveId("");
         setSnapshot(null);
+        setSelectedSource(null);
         if (remaining[0]) void loadSnapshot(remaining[0].id);
       }
     } else {
@@ -499,20 +523,19 @@ export function RepoLibraryView({
 
   function jumpToCitation(c: AskCitation) {
     if (!snapshot) return;
-    setInspectorTab("source");
     if (c.kind === "doc") {
       const d = snapshot.docs.find((x) => x.path === c.ref);
-      if (d) setSelectedSource({ kind: "doc", title: d.title, subtitle: d.path, doc: d });
+      if (d) setSelectedSource({ kind: "doc", id: `doc:${d.path}`, title: d.title, subtitle: d.path, doc: d });
     } else if (c.kind === "symbol") {
       const [filePart, linePart] = c.ref.split(":");
       const sym = snapshot.symbols.find((s) => s.file === filePart && String(s.line) === linePart) || snapshot.symbols.find((s) => s.file === filePart);
-      if (sym) setSelectedSource({ kind: "symbol", title: sym.name, subtitle: `${sym.file}:${sym.line}`, symbol: sym });
+      if (sym) setSelectedSource({ kind: "symbol", id: `sym:${sym.file}:${sym.line}:${sym.name}`, title: sym.name, subtitle: `${sym.file}:${sym.line}`, symbol: sym });
     } else if (c.kind === "commit") {
       const com = snapshot.commits.find((x) => x.shortSha === c.ref || x.sha === c.ref);
-      if (com) setSelectedSource({ kind: "commit", title: com.shortSha, subtitle: com.subject, commit: com });
+      if (com) setSelectedSource({ kind: "commit", id: `commit:${com.sha}`, title: com.shortSha, subtitle: com.subject, commit: com });
     } else {
       const f = snapshot.files.find((x) => x.path === c.ref);
-      if (f) setSelectedSource({ kind: "file", title: f.path, subtitle: f.summary, file: f });
+      if (f) setSelectedSource({ kind: "file", id: `file:${f.path}`, title: f.path, subtitle: f.summary, file: f });
     }
   }
 
@@ -523,28 +546,34 @@ export function RepoLibraryView({
     if (sourceKind === "all" || sourceKind === "docs") {
       for (const d of snapshot.docs) {
         if (!q || `${d.title} ${d.path}`.toLowerCase().includes(q)) {
-          list.push({ kind: "doc", title: d.title, subtitle: d.path, doc: d });
+          list.push({ kind: "doc", id: `doc:${d.path}`, title: d.title, subtitle: d.path, doc: d });
         }
       }
     }
     if (sourceKind === "all" || sourceKind === "files") {
       for (const f of snapshot.files.slice(0, 120)) {
         if (!q || `${f.path} ${f.summary} ${f.category}`.toLowerCase().includes(q)) {
-          list.push({ kind: "file", title: f.path, subtitle: `${f.category} · ${f.lines} lines · ${f.symbolCount} symbols`, file: f });
+          list.push({
+            kind: "file",
+            id: `file:${f.path}`,
+            title: f.path.split("/").pop() || f.path,
+            subtitle: `${f.path} · ${f.lines} lines`,
+            file: f,
+          });
         }
       }
     }
     if (sourceKind === "all" || sourceKind === "symbols") {
       for (const s of snapshot.symbols.slice(0, 120)) {
         if (!q || `${s.name} ${s.file} ${s.kind}`.toLowerCase().includes(q)) {
-          list.push({ kind: "symbol", title: `${s.kind} ${s.name}`, subtitle: `${s.file}:${s.line}`, symbol: s });
+          list.push({ kind: "symbol", id: `sym:${s.file}:${s.line}:${s.name}`, title: `${s.kind} ${s.name}`, subtitle: `${s.file}:${s.line}`, symbol: s });
         }
       }
     }
     if (sourceKind === "all" || sourceKind === "commits") {
       for (const c of snapshot.commits) {
         if (!q || `${c.shortSha} ${c.subject} ${c.author}`.toLowerCase().includes(q)) {
-          list.push({ kind: "commit", title: c.shortSha, subtitle: `${c.subject} · ${c.author}`, commit: c });
+          list.push({ kind: "commit", id: `commit:${c.sha}`, title: c.subject, subtitle: `${c.shortSha} · ${c.author}`, commit: c });
         }
       }
     }
@@ -561,32 +590,32 @@ export function RepoLibraryView({
 
   const topLanguages = React.useMemo(() => {
     if (!snapshot) return [];
-    const entries = Object.entries(snapshot.languages).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    return entries;
+    return Object.entries(snapshot.languages).sort((a, b) => b[1] - a[1]).slice(0, 6);
   }, [snapshot]);
 
   const branchNames = React.useMemo(() => [...new Set(branches.map((b) => b.name))], [branches]);
 
   return (
-    <Page>
-      <div className="mx-auto w-full max-w-[1440px] space-y-4">
+    <div className="mx-auto flex w-full max-w-[1600px] min-w-0 flex-col gap-5 p-4 md:p-6">
       <PageHeader
         title="Repo Knowledge Library"
-        description="Google NotebookLM-inspired codebase studio: index any branch read-only (architecture, docs, functions, routes, commits), track branch-switch deltas, and export to NotebookLM."
+        description="Read-only codebase studio: browse architecture, docs, functions, routes, and branch changes — or export masked packs to NotebookLM."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => void downloadRepomixBundle()} disabled={!snapshot}>
-              <Download className="size-3.5" />
-              Repomix Bundle
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => void exportNotebookLmPack(false)} disabled={!snapshot}>
-              <Download className="size-3.5" />
-              NotebookLM Pack
-            </Button>
+            <div className="flex items-center gap-1 rounded-xl border bg-muted/30 p-1">
+              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => void downloadRepomixBundle()} disabled={!snapshot}>
+                <Download className="size-3.5" />
+                Repomix Bundle
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => void exportNotebookLmPack(false)} disabled={!snapshot}>
+                <Download className="size-3.5" />
+                NotebookLM Pack
+              </Button>
+            </div>
             {kpList.length > 0 && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 rounded-xl border bg-muted/30 p-1">
                 <Select value={targetKpId} onValueChange={setTargetKpId}>
-                  <SelectTrigger aria-label="Target community knowledge provider" className="h-8 w-44 text-xs">
+                  <SelectTrigger aria-label="Target community knowledge provider" className="h-7 w-40 border-0 bg-transparent text-xs shadow-none">
                     <SelectValue placeholder="Knowledge app..." />
                   </SelectTrigger>
                   <SelectContent>
@@ -597,14 +626,15 @@ export function RepoLibraryView({
                     ))}
                   </SelectContent>
                 </Select>
-                <Button type="button" variant="outline" size="sm" onClick={() => void syncSelectedProvider()}>
-                  <NotebookLmLogo className="size-4" />
+                <Button type="button" variant="secondary" size="sm" className="h-7 text-xs" onClick={() => void syncSelectedProvider()}>
+                  <NotebookLmLogo className="size-3.5" />
                   {kpList.find((k) => k.id === targetKpId)?.endpoint ? "Sync" : "Link"}
                 </Button>
               </div>
             )}
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenConnectors?.()}>
-              More Providers
+            <Button type="button" variant="outline" size="sm" className="h-9 text-xs" onClick={() => onOpenConnectors?.()}>
+              <Settings2 className="size-3.5" />
+              Connectors
             </Button>
           </div>
         }
@@ -614,7 +644,7 @@ export function RepoLibraryView({
       <Card>
         <CardContent className="grid gap-3 p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
           <div className="grid gap-1.5">
-            <Label htmlFor="lib-repo-select">Repository</Label>
+            <Label htmlFor="lib-repo-select" className="text-xs font-medium">Repository</Label>
             <Select
               value={repoId}
               onValueChange={(v) => {
@@ -637,7 +667,9 @@ export function RepoLibraryView({
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="lib-branch-select">Branch (read-only scan — never switches checkout)</Label>
+            <Label htmlFor="lib-branch-select" className="text-xs font-medium">
+              Branch <span className="text-muted-foreground font-normal">(read-only scan — never alters your working tree)</span>
+            </Label>
             <Select value={selectedBranch} onValueChange={onSelectBranch} disabled={!repoId || branchNames.length === 0}>
               <SelectTrigger id="lib-branch-select">
                 <SelectValue placeholder="Select branch..." />
@@ -652,25 +684,23 @@ export function RepoLibraryView({
             </Select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" onClick={() => void scanBranch()} disabled={!repoId || scanning}>
-              <RefreshCw className={scanning ? "animate-spin" : ""} />
-              {scanning ? "Scanning branch..." : "Scan Branch to Library"}
-            </Button>
-          </div>
+          <Button type="button" onClick={() => void scanBranch()} disabled={!repoId || scanning}>
+            <RefreshCw className={scanning ? "animate-spin" : ""} />
+            {scanning ? "Scanning branch..." : "Scan Branch to Library"}
+          </Button>
 
           {scanning && (
             <div className="space-y-1.5 md:col-span-3">
               <div className="text-muted-foreground flex items-center justify-between text-xs">
                 <span>{scanDetail}</span>
-                <span>{scanPct}%</span>
+                <span className="font-mono">{scanPct}%</span>
               </div>
               <progress max={100} value={scanPct} aria-label="Branch scan progress" className="h-2 w-full overflow-hidden rounded-full" />
             </div>
           )}
 
           {branchNotice && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs md:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs md:col-span-3">
               <span>{branchNotice}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="outline" onClick={() => void runCompare()}>
@@ -686,19 +716,22 @@ export function RepoLibraryView({
         </CardContent>
       </Card>
 
-      {/* Main NotebookLM 3-Pane Studio */}
-      <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)_360px]">
-        {/* Left Rail: Saved Branch Notebooks & Indexed Sources */}
-        <div className="space-y-4">
+      {/* Spacious 2-Column Studio: Left Sidebar (Notebooks + Sources) | Main Reading & Analysis Workspace */}
+      <div className="grid gap-5 lg:grid-cols-[290px_minmax(0,1fr)] lg:items-start">
+        {/* Left Sidebar */}
+        <aside className="space-y-4">
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <FolderGit2 className="size-4 text-primary" />
-                Branch Notebooks ({snapshots.length})
+              <CardTitle className="flex items-center justify-between text-sm">
+                <span className="flex items-center gap-2">
+                  <FolderGit2 className="size-4 text-primary" />
+                  Branch Notebooks
+                </span>
+                <Badge variant="secondary" className="font-mono text-[11px]">{snapshots.length}</Badge>
               </CardTitle>
-              <CardDescription className="text-xs">Saved read-only branch knowledge snapshots</CardDescription>
+              <CardDescription className="text-xs">Saved read-only codebase snapshots</CardDescription>
             </CardHeader>
-            <CardContent className="max-h-60 space-y-1.5 overflow-y-auto px-3 pb-3">
+            <CardContent className="max-h-64 space-y-2 overflow-y-auto px-3 pb-3">
               {snapshots.length === 0 ? (
                 <p className="text-muted-foreground py-3 text-center text-xs">No branches scanned yet.</p>
               ) : (
@@ -707,9 +740,10 @@ export function RepoLibraryView({
                   return (
                     <div
                       key={s.id}
-                      className={`flex items-center justify-between gap-1 rounded-lg border p-2 text-left transition ${
-                        active ? "border-primary bg-primary/5" : "hover:bg-muted/50"
-                      }`}
+                      className={cn(
+                        "flex items-start justify-between gap-1.5 rounded-xl border p-2.5 text-left transition-colors",
+                        active ? "border-primary/60 bg-primary/8" : "hover:bg-muted/50",
+                      )}
                     >
                       <button
                         type="button"
@@ -721,11 +755,17 @@ export function RepoLibraryView({
                           void loadSnapshot(s.id);
                         }}
                       >
-                        <div className="truncate text-xs font-medium">
-                          {s.repoId} <Badge variant="secondary" className="ml-1 font-mono text-[10px]">{s.branch}</Badge>
+                        <div className="flex items-center gap-1.5 text-xs font-semibold">
+                          <span className="truncate">{s.repoId}</span>
                         </div>
-                        <div className="text-muted-foreground mt-0.5 text-[11px]">
-                          {s.fileCount} files · {s.symbolCount} symbols · {s.commitSha.slice(0, 7)}
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <Badge variant="secondary" className="max-w-full truncate font-mono text-[10px]">
+                            <GitBranch className="mr-1 size-2.5 shrink-0" />
+                            {s.branch}
+                          </Badge>
+                        </div>
+                        <div className="text-muted-foreground mt-1.5 text-[11px]">
+                          {s.fileCount.toLocaleString()} files · {s.symbolCount.toLocaleString()} symbols · {formatShortDate(s.scannedAt)}
                         </div>
                       </button>
                       <Button
@@ -746,10 +786,18 @@ export function RepoLibraryView({
 
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <BookOpen className="size-4 text-amber-500" />
-                Sources {snapshot ? `(${snapshot.docs.length + snapshot.files.length})` : ""}
+              <CardTitle className="flex items-center justify-between text-sm">
+                <span className="flex items-center gap-2">
+                  <BookOpen className="size-4 text-amber-500" />
+                  Sources
+                </span>
+                {snapshot && (
+                  <Badge variant="secondary" className="font-mono text-[11px]">
+                    {(snapshot.docs.length + snapshot.files.length).toLocaleString()}
+                  </Badge>
+                )}
               </CardTitle>
+              <CardDescription className="text-xs">Click any item to inspect it in the reader</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2.5 px-3 pb-3">
               <div className="relative">
@@ -777,60 +825,164 @@ export function RepoLibraryView({
                   </Button>
                 ))}
               </div>
-              <div className="max-h-96 space-y-1 overflow-y-auto pr-1">
+              <div className="max-h-[440px] space-y-1.5 overflow-y-auto pr-1">
                 {sourceItems.length === 0 ? (
                   <p className="text-muted-foreground py-4 text-center text-xs">
                     {snapshot ? "No matching sources." : "Select or scan a branch."}
                   </p>
                 ) : (
-                  sourceItems.map((item, idx) => (
-                    <button
-                      key={`${item.kind}-${item.title}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSource(item);
-                        setInspectorTab("source");
-                      }}
-                      className="hover:bg-muted/60 flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition"
-                    >
-                      {item.kind === "doc" && <FileText className="mt-0.5 size-3.5 shrink-0 text-amber-500" />}
-                      {item.kind === "file" && <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-sky-500" />}
-                      {item.kind === "symbol" && <Code2 className="mt-0.5 size-3.5 shrink-0 text-violet-500" />}
-                      {item.kind === "commit" && <GitCommitHorizontal className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-medium">{item.title}</span>
-                        <span className="text-muted-foreground block truncate text-[11px]">{item.subtitle}</span>
-                      </span>
-                    </button>
-                  ))
+                  sourceItems.map((item) => {
+                    const isPicked = selectedSource?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedSource(item)}
+                        className={cn(
+                          "flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors",
+                          isPicked ? "border-primary/60 bg-primary/8" : "hover:bg-muted/60",
+                        )}
+                      >
+                        {item.kind === "doc" && <FileText className="mt-0.5 size-3.5 shrink-0 text-amber-500" />}
+                        {item.kind === "file" && <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-sky-500" />}
+                        {item.kind === "symbol" && <Code2 className="mt-0.5 size-3.5 shrink-0 text-violet-500" />}
+                        {item.kind === "commit" && <GitCommitHorizontal className="mt-0.5 size-3.5 shrink-0 text-emerald-500" />}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium">{item.title}</span>
+                          <span className="text-muted-foreground block truncate text-[11px]">{item.subtitle}</span>
+                        </span>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </CardContent>
           </Card>
-        </div>
+        </aside>
 
-        {/* Center NotebookLM Studio */}
+        {/* Main Studio Workspace */}
         <div className="min-w-0 space-y-4">
+          {selectedSource && (
+            <Card className="border-primary/40">
+              <CardHeader className="pb-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="text-[11px] uppercase">{selectedSource.kind}</Badge>
+                      <CardTitle className="truncate text-base">{selectedSource.title}</CardTitle>
+                    </div>
+                    <CardDescription className="truncate font-mono text-xs">{selectedSource.subtitle}</CardDescription>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() =>
+                        copyText(
+                          selectedSource.kind === "doc"
+                            ? selectedSource.doc.excerpt
+                            : selectedSource.kind === "symbol"
+                              ? `${selectedSource.symbol.file}:${selectedSource.symbol.line}\n${selectedSource.symbol.signature || selectedSource.symbol.name}`
+                              : selectedSource.kind === "file"
+                                ? selectedSource.file.path
+                                : `${selectedSource.commit.sha} ${selectedSource.commit.subject}`,
+                          "Source",
+                        )
+                      }
+                    >
+                      <Copy className="size-3.5" />
+                      Copy
+                    </Button>
+                    <Button type="button" size="icon-sm" variant="ghost" aria-label="Close source reader" onClick={() => setSelectedSource(null)}>
+                      <X className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="text-sm">
+                {selectedSource.kind === "doc" ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary" className="text-[11px]">{selectedSource.doc.wordCount.toLocaleString()} words</Badge>
+                      {selectedSource.doc.headings.slice(0, 8).map((h) => (
+                        <Badge key={h} variant="outline" className="text-[11px]">{h}</Badge>
+                      ))}
+                    </div>
+                    <div className="max-h-[420px] overflow-y-auto rounded-xl border bg-muted/20 p-4 text-sm leading-relaxed">
+                      <SafeText text={selectedSource.doc.excerpt} />
+                    </div>
+                  </div>
+                ) : selectedSource.kind === "file" ? (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap gap-2">
+                      <Badge variant="secondary">{selectedSource.file.category}</Badge>
+                      <Badge variant="outline">{selectedSource.file.lines} lines</Badge>
+                      <Badge variant="outline">{selectedSource.file.symbolCount} symbols</Badge>
+                      <Badge variant="outline">{formatBytes(selectedSource.file.bytes)}</Badge>
+                    </div>
+                    <p className="rounded-xl border bg-muted/20 p-3 text-sm leading-relaxed">{selectedSource.file.summary}</p>
+                    {selectedSource.file.imports.length > 0 && (
+                      <div>
+                        <div className="text-muted-foreground mb-1.5 font-medium">Imports ({selectedSource.file.imports.length})</div>
+                        <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                          {selectedSource.file.imports.map((imp) => (
+                            <Badge key={imp} variant="outline" className="font-mono text-[11px]">{imp}</Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : selectedSource.kind === "symbol" ? (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge>{selectedSource.symbol.kind}</Badge>
+                      {selectedSource.symbol.exported && <Badge variant="secondary">exported</Badge>}
+                      <span className="text-muted-foreground font-mono">
+                        {selectedSource.symbol.file}:{selectedSource.symbol.line}
+                      </span>
+                    </div>
+                    <pre className="overflow-x-auto rounded-xl border bg-muted/30 p-3 font-mono text-xs">
+                      {selectedSource.symbol.signature || selectedSource.symbol.name}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    <div className="text-muted-foreground font-mono">{selectedSource.commit.sha}</div>
+                    <div className="rounded-xl border bg-muted/20 p-3 text-sm font-medium">{selectedSource.commit.subject}</div>
+                    <div className="text-muted-foreground">
+                      {selectedSource.commit.author} · {formatShortDate(selectedSource.commit.date)}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {!snapshot && !loadingSnap ? (
             <EmptyState
+              icon={Layers}
               title="No Repo Knowledge Notebook selected"
-              description="Choose a repository and branch above, then click Scan Branch to Library to build an interactive NotebookLM-style architecture, symbol, docs, and commit guide."
+              description="Choose a repository and branch above, then click Scan Branch to Library to generate readable architecture guides, symbols, docs, and branch comparisons."
             />
           ) : snapshot ? (
             <Card>
               <CardHeader className="pb-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-                      <Layers className="size-4 text-primary" />
-                      {snapshot.repoId}
-                      <Badge variant="outline" className="font-mono">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-xl">
+                      <Layers className="size-5 text-primary" />
+                      <span>{snapshot.repoId}</span>
+                      <Badge variant="outline" className="font-mono text-xs">
                         <GitBranch className="mr-1 size-3" />
                         {snapshot.branch}
                       </Badge>
                     </CardTitle>
                     <CardDescription className="text-xs">
-                      Commit <code>{snapshot.commitSha.slice(0, 8)}</code> · Indexed {new Date(snapshot.scannedAt).toLocaleString()} · {(snapshot.totalBytes / 1024).toFixed(1)} KB
+                      Commit <code className="bg-muted rounded px-1 py-0.5 font-mono">{snapshot.commitSha.slice(0, 8)}</code>
+                      {" · "}Indexed {formatShortDate(snapshot.scannedAt)}
+                      {" · "}{formatBytes(snapshot.totalBytes)}
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -843,69 +995,65 @@ export function RepoLibraryView({
                 </div>
               </CardHeader>
 
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-5">
                 <Tabs value={studioTab} onValueChange={setStudioTab}>
-                  <div className="max-w-full overflow-x-auto pb-1">
-                    <TabsList aria-label="Repo Library Studio views">
-                      <TabsTrigger value="overview" className="shrink-0 gap-1.5">
-                        <Sparkles className="size-3.5" />
-                        Studio Guide
-                      </TabsTrigger>
-                      <TabsTrigger value="ask" className="shrink-0 gap-1.5">
-                        <MessageSquare className="size-3.5" />
-                        Ask Notebook
-                      </TabsTrigger>
-                      <TabsTrigger value="features" className="shrink-0 gap-1.5">
-                        <Layers className="size-3.5" />
-                        Features & Routes ({snapshot.features.length})
-                      </TabsTrigger>
-                      <TabsTrigger value="symbols" className="shrink-0 gap-1.5">
-                        <Code2 className="size-3.5" />
-                        Functions & Symbols ({snapshot.symbols.length})
-                      </TabsTrigger>
-                      <TabsTrigger value="commits" className="shrink-0 gap-1.5">
-                        <GitCommitHorizontal className="size-3.5" />
-                        Commits ({snapshot.commits.length})
-                      </TabsTrigger>
-                    </TabsList>
-                  </div>
+                  <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 p-1" aria-label="Repo Library Studio views">
+                    <TabsTrigger value="overview" className="gap-1.5 text-xs">
+                      <Sparkles className="size-3.5" />
+                      Studio Guide
+                    </TabsTrigger>
+                    <TabsTrigger value="ask" className="gap-1.5 text-xs">
+                      <MessageSquare className="size-3.5" />
+                      Ask Notebook
+                    </TabsTrigger>
+                    <TabsTrigger value="features" className="gap-1.5 text-xs">
+                      <Layers className="size-3.5" />
+                      Features &amp; Routes ({snapshot.features.length})
+                    </TabsTrigger>
+                    <TabsTrigger value="symbols" className="gap-1.5 text-xs">
+                      <Code2 className="size-3.5" />
+                      Symbols ({snapshot.symbols.length.toLocaleString()})
+                    </TabsTrigger>
+                    <TabsTrigger value="delta" className="gap-1.5 text-xs">
+                      <ArrowLeftRight className="size-3.5" />
+                      Branch Delta
+                    </TabsTrigger>
+                    <TabsTrigger value="commits" className="gap-1.5 text-xs">
+                      <GitCommitHorizontal className="size-3.5" />
+                      Commits ({snapshot.commits.length})
+                    </TabsTrigger>
+                  </TabsList>
 
                   {/* Studio Overview */}
-                  <TabsContent value="overview" className="space-y-4 pt-2">
-                    <div className="grid gap-3 sm:grid-cols-4">
-                      <div className="rounded-xl border p-3">
-                        <div className="text-muted-foreground text-xs">Files</div>
-                        <div className="text-2xl font-semibold">{snapshot.fileCount}</div>
-                      </div>
-                      <div className="rounded-xl border p-3">
-                        <div className="text-muted-foreground text-xs">Functions / Classes</div>
-                        <div className="text-2xl font-semibold">{snapshot.symbolCount}</div>
-                      </div>
-                      <div className="rounded-xl border p-3">
-                        <div className="text-muted-foreground text-xs">Markdown Docs</div>
-                        <div className="text-2xl font-semibold">{snapshot.docCount}</div>
-                      </div>
-                      <div className="rounded-xl border p-3">
-                        <div className="text-muted-foreground text-xs">Feature Areas</div>
-                        <div className="text-2xl font-semibold">{snapshot.featureCount}</div>
-                      </div>
+                  <TabsContent value="overview" className="space-y-4 pt-3">
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                      <StatCard label="Source Files" value={snapshot.fileCount} icon={<FileCode2 className="size-4" />} />
+                      <StatCard label="Code Symbols" value={snapshot.symbolCount} icon={<Code2 className="size-4" />} />
+                      <StatCard label="Markdown Docs" value={snapshot.docCount} icon={<FileText className="size-4" />} />
+                      <StatCard label="Feature Areas" value={snapshot.featureCount} icon={<Layers className="size-4" />} />
                     </div>
 
-                    {snapshot.guides.map((g) => (
-                      <Card key={g.id} className="bg-muted/20">
-                        <CardHeader className="pb-2">
-                          <CardTitle className="text-sm">{g.title}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                          <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed">{g.markdown}</pre>
-                        </CardContent>
-                      </Card>
-                    ))}
+                    <div className="grid gap-4">
+                      {snapshot.guides.map((g) => (
+                        <Card key={g.id} className="bg-muted/15">
+                          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                            <CardTitle className="text-base">{g.title}</CardTitle>
+                            <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => copyText(g.markdown, g.title)}>
+                              <Copy className="size-3.5" />
+                              Copy
+                            </Button>
+                          </CardHeader>
+                          <CardContent className="text-sm leading-relaxed">
+                            <SafeText text={g.markdown} />
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
                   </TabsContent>
 
                   {/* NotebookLM Grounded Q&A */}
-                  <TabsContent value="ask" className="space-y-4 pt-2">
-                    <div className="rounded-xl border p-3.5">
+                  <TabsContent value="ask" className="space-y-4 pt-3">
+                    <div className="rounded-2xl border bg-muted/15 p-4">
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -913,7 +1061,9 @@ export function RepoLibraryView({
                         }}
                         className="space-y-3"
                       >
-                        <Label htmlFor="repo-ask-input">Ask grounded questions across docs, functions, modules &amp; commits in {snapshot.branch}</Label>
+                        <Label htmlFor="repo-ask-input" className="text-sm font-medium">
+                          Ask grounded questions across docs, functions, modules &amp; commits in <code className="font-mono">{snapshot.branch}</code>
+                        </Label>
                         <div className="flex gap-2">
                           <Input
                             id="repo-ask-input"
@@ -946,24 +1096,32 @@ export function RepoLibraryView({
 
                     <div className="space-y-3">
                       {qaHistory.length === 0 ? (
-                        <p className="text-muted-foreground py-6 text-center text-xs">
-                          Ask a question or click one of the NotebookLM briefing prompts above.
-                        </p>
+                        <EmptyState
+                          icon={MessageSquare}
+                          title="Ask this repository notebook anything"
+                          description="Answers cite exact docs, files, symbols, and commits from the selected branch."
+                        />
                       ) : (
                         qaHistory.map((item, idx) => (
                           <Card key={idx}>
                             <CardHeader className="pb-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <CardTitle className="text-sm">{item.q}</CardTitle>
-                                <Badge variant="secondary" className="text-[11px]">
-                                  {item.res.mode === "ai_synthesized" ? "AI Synthesized" : "Grounded Index"}
-                                </Badge>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <CardTitle className="text-base">{item.q}</CardTitle>
+                                <div className="flex items-center gap-1.5">
+                                  <Badge variant="secondary" className="text-[11px]">
+                                    {item.res.mode === "ai_synthesized" ? "AI Synthesized" : "Grounded Index"}
+                                  </Badge>
+                                  <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => copyText(item.res.answer, "Answer")}>
+                                    <Copy className="size-3.5" />
+                                  </Button>
+                                </div>
                               </div>
                             </CardHeader>
-                            <CardContent className="space-y-3">
-                              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed">{item.res.answer}</pre>
+                            <CardContent className="space-y-3 text-sm leading-relaxed">
+                              <SafeText text={item.res.answer} />
                               {item.res.citations.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 border-t pt-2">
+                                <div className="flex flex-wrap items-center gap-1.5 border-t pt-2.5">
+                                  <span className="text-muted-foreground mr-1 text-xs">Citations:</span>
                                   {item.res.citations.map((c, ci) => (
                                     <Button
                                       key={ci}
@@ -986,7 +1144,7 @@ export function RepoLibraryView({
                   </TabsContent>
 
                   {/* Features & Routes */}
-                  <TabsContent value="features" className="grid gap-3 pt-2 sm:grid-cols-2">
+                  <TabsContent value="features" className="grid gap-3 pt-3 sm:grid-cols-2">
                     {snapshot.features.map((feat) => (
                       <Card key={feat.area} className="min-w-0">
                         <CardHeader className="pb-2">
@@ -995,7 +1153,7 @@ export function RepoLibraryView({
                             {feat.fileCount} files · {feat.symbolCount} symbols
                           </CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-2 text-xs">
+                        <CardContent className="space-y-2.5 text-xs">
                           {feat.routes.length > 0 && (
                             <div className="flex flex-wrap gap-1">
                               {feat.routes.map((rt) => (
@@ -1005,7 +1163,7 @@ export function RepoLibraryView({
                               ))}
                             </div>
                           )}
-                          <ul className="text-muted-foreground space-y-0.5 font-mono text-[11px]">
+                          <ul className="text-muted-foreground space-y-1 font-mono text-[11px]">
                             {feat.keyFiles.slice(0, 6).map((kf) => (
                               <li key={kf} className="truncate">{kf}</li>
                             ))}
@@ -1016,7 +1174,7 @@ export function RepoLibraryView({
                   </TabsContent>
 
                   {/* Symbols */}
-                  <TabsContent value="symbols" className="space-y-3 pt-2">
+                  <TabsContent value="symbols" className="space-y-3 pt-3">
                     <div className="relative">
                       <Label htmlFor="lib-symbol-filter" className="sr-only">Filter functions and symbols</Label>
                       <Search className="text-muted-foreground pointer-events-none absolute top-2.5 left-2.5 size-3.5" />
@@ -1028,7 +1186,7 @@ export function RepoLibraryView({
                         className="pl-8"
                       />
                     </div>
-                    <div className="max-h-[480px] overflow-auto rounded-xl border">
+                    <div className="max-h-[520px] overflow-auto rounded-xl border">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1042,10 +1200,15 @@ export function RepoLibraryView({
                             <TableRow
                               key={`${sym.file}:${sym.line}:${sym.name}:${i}`}
                               className="cursor-pointer"
-                              onClick={() => {
-                                setSelectedSource({ kind: "symbol", title: sym.name, subtitle: `${sym.file}:${sym.line}`, symbol: sym });
-                                setInspectorTab("source");
-                              }}
+                              onClick={() =>
+                                setSelectedSource({
+                                  kind: "symbol",
+                                  id: `sym:${sym.file}:${sym.line}:${sym.name}`,
+                                  title: sym.name,
+                                  subtitle: `${sym.file}:${sym.line}`,
+                                  symbol: sym,
+                                })
+                              }
                             >
                               <TableCell className="font-mono text-xs font-medium">{sym.signature || sym.name}</TableCell>
                               <TableCell>
@@ -1063,13 +1226,122 @@ export function RepoLibraryView({
                     </div>
                   </TabsContent>
 
+                  {/* Branch Delta */}
+                  <TabsContent value="delta" className="space-y-4 pt-3">
+                    <div className="grid gap-3 rounded-2xl border bg-muted/15 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="delta-from-branch" className="text-xs">From branch</Label>
+                        <Select value={fromBranch} onValueChange={setFromBranch} disabled={branchNames.length === 0}>
+                          <SelectTrigger id="delta-from-branch" className="h-9 text-xs">
+                            <SelectValue placeholder="Base branch..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {branchNames.map((b) => (
+                              <SelectItem key={b} value={b}>{b}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="delta-to-branch" className="text-xs">To branch</Label>
+                        <Select value={toBranch} onValueChange={setToBranch} disabled={branchNames.length === 0}>
+                          <SelectTrigger id="delta-to-branch" className="h-9 text-xs">
+                            <SelectValue placeholder="Target branch..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {branchNames.map((b) => (
+                              <SelectItem key={b} value={b}>{b}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Button type="button" onClick={() => void runCompare()} disabled={comparing || !repoId}>
+                        <ArrowLeftRight className="size-3.5" />
+                        {comparing ? "Comparing..." : "Compare Branches"}
+                      </Button>
+                    </div>
+
+                    {delta ? (
+                      <div className="space-y-4">
+                        <div className="rounded-xl border bg-muted/30 p-3 text-sm font-medium">{delta.summary}</div>
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <Card>
+                            <CardHeader className="pb-2">
+                              <CardTitle className="text-sm">
+                                Changed Files (+{delta.addedFiles.length} / ~{delta.modifiedFiles.length} / -{delta.deletedFiles.length})
+                              </CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                              <ul className="max-h-64 space-y-1 overflow-y-auto font-mono text-xs">
+                                {delta.addedFiles.slice(0, 40).map((f) => (
+                                  <li key={`a-${f}`} className="truncate text-emerald-600 dark:text-emerald-400">+ {f}</li>
+                                ))}
+                                {delta.modifiedFiles.slice(0, 40).map((f) => (
+                                  <li key={`m-${f}`} className="truncate text-amber-600 dark:text-amber-400">~ {f}</li>
+                                ))}
+                                {delta.deletedFiles.slice(0, 40).map((f) => (
+                                  <li key={`d-${f}`} className="truncate text-rose-600 dark:text-rose-400">- {f}</li>
+                                ))}
+                              </ul>
+                            </CardContent>
+                          </Card>
+
+                          <Card>
+                            <CardHeader className="pb-2">
+                              <CardTitle className="text-sm">
+                                Symbol Changes (+{delta.addedSymbols.length} / -{delta.removedSymbols.length})
+                              </CardTitle>
+                            </CardHeader>
+                            <CardContent className="space-y-3">
+                              {delta.addedSymbols.length > 0 && (
+                                <ul className="max-h-32 space-y-1 overflow-y-auto font-mono text-xs text-emerald-600 dark:text-emerald-400">
+                                  {delta.addedSymbols.slice(0, 30).map((s, i) => (
+                                    <li key={i} className="truncate">+ {s.kind} {s.name} ({s.file})</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {delta.removedSymbols.length > 0 && (
+                                <ul className="max-h-32 space-y-1 overflow-y-auto font-mono text-xs text-rose-600 dark:text-rose-400">
+                                  {delta.removedSymbols.slice(0, 30).map((s, i) => (
+                                    <li key={i} className="truncate">- {s.kind} {s.name} ({s.file})</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {delta.addedSymbols.length === 0 && delta.removedSymbols.length === 0 && (
+                                <p className="text-muted-foreground text-xs">No exported symbol additions or removals.</p>
+                              )}
+                            </CardContent>
+                          </Card>
+                        </div>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        icon={ArrowLeftRight}
+                        title="Compare any two branches"
+                        description="See exactly which files, functions, classes, and Markdown docs changed between branches without switching checkout."
+                      />
+                    )}
+                  </TabsContent>
+
                   {/* Commits */}
-                  <TabsContent value="commits" className="pt-2">
+                  <TabsContent value="commits" className="pt-3">
                     <ul className="divide-y rounded-xl border">
                       {snapshot.commits.map((c) => (
-                        <li key={c.sha} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-xs">
-                          <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                            <code className="text-primary font-mono">{c.shortSha}</code>
+                        <li
+                          key={c.sha}
+                          className="hover:bg-muted/40 flex cursor-pointer flex-wrap items-baseline justify-between gap-2 px-3.5 py-2.5 text-xs transition-colors"
+                          onClick={() =>
+                            setSelectedSource({
+                              kind: "commit",
+                              id: `commit:${c.sha}`,
+                              title: c.shortSha,
+                              subtitle: c.subject,
+                              commit: c,
+                            })
+                          }
+                        >
+                          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                            <code className="text-primary font-mono font-semibold">{c.shortSha}</code>
                             <span className="min-w-0 flex-1 break-words font-medium">{c.subject}</span>
                           </div>
                           <span className="text-muted-foreground text-[11px]">
@@ -1084,170 +1356,7 @@ export function RepoLibraryView({
             </Card>
           ) : null}
         </div>
-
-        {/* Right Inspector: Branch Switch Delta & Selected Source */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <Tabs value={inspectorTab} onValueChange={setInspectorTab}>
-                <TabsList className="w-full" aria-label="Inspector view">
-                  <TabsTrigger value="delta" className="flex-1 gap-1.5 text-xs">
-                    <ArrowLeftRight className="size-3.5" />
-                    Branch Delta
-                  </TabsTrigger>
-                  <TabsTrigger value="source" className="flex-1 gap-1.5 text-xs">
-                    <FileText className="size-3.5" />
-                    Source Reader
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="delta" className="space-y-3 pt-3">
-                  <div className="grid gap-2">
-                    <div className="grid gap-1">
-                      <Label htmlFor="delta-from-branch" className="text-xs">From branch</Label>
-                      <Select value={fromBranch} onValueChange={setFromBranch} disabled={branchNames.length === 0}>
-                        <SelectTrigger id="delta-from-branch" className="h-8 text-xs">
-                          <SelectValue placeholder="Base branch..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {branchNames.map((b) => (
-                            <SelectItem key={b} value={b}>{b}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="grid gap-1">
-                      <Label htmlFor="delta-to-branch" className="text-xs">To branch</Label>
-                      <Select value={toBranch} onValueChange={setToBranch} disabled={branchNames.length === 0}>
-                        <SelectTrigger id="delta-to-branch" className="h-8 text-xs">
-                          <SelectValue placeholder="Target branch..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {branchNames.map((b) => (
-                            <SelectItem key={b} value={b}>{b}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <Button type="button" size="sm" onClick={() => void runCompare()} disabled={comparing || !repoId}>
-                      <ArrowLeftRight className="size-3.5" />
-                      {comparing ? "Comparing..." : "Compare Branches"}
-                    </Button>
-                  </div>
-
-                  {delta ? (
-                    <div className="space-y-3 border-t pt-3 text-xs">
-                      <div className="rounded-lg border bg-muted/40 p-2.5 font-medium">{delta.summary}</div>
-                      {delta.addedSymbols.length > 0 && (
-                        <div>
-                          <div className="mb-1 font-medium text-emerald-600 dark:text-emerald-400">
-                            Added functions / symbols ({delta.addedSymbols.length})
-                          </div>
-                          <ul className="max-h-36 space-y-1 overflow-y-auto font-mono text-[11px]">
-                            {delta.addedSymbols.slice(0, 25).map((s, i) => (
-                              <li key={i} className="truncate">+ {s.kind} {s.name} ({s.file})</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {delta.removedSymbols.length > 0 && (
-                        <div>
-                          <div className="mb-1 font-medium text-rose-600 dark:text-rose-400">
-                            Removed symbols ({delta.removedSymbols.length})
-                          </div>
-                          <ul className="max-h-28 space-y-1 overflow-y-auto font-mono text-[11px]">
-                            {delta.removedSymbols.slice(0, 20).map((s, i) => (
-                              <li key={i} className="truncate">- {s.kind} {s.name} ({s.file})</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      <div>
-                        <div className="mb-1 font-medium">
-                          Changed files (+{delta.addedFiles.length} / ~{delta.modifiedFiles.length} / -{delta.deletedFiles.length})
-                        </div>
-                        <ul className="max-h-48 space-y-0.5 overflow-y-auto font-mono text-[11px]">
-                          {delta.addedFiles.slice(0, 25).map((f) => (
-                            <li key={`a-${f}`} className="truncate text-emerald-600 dark:text-emerald-400">+ {f}</li>
-                          ))}
-                          {delta.modifiedFiles.slice(0, 25).map((f) => (
-                            <li key={`m-${f}`} className="truncate text-amber-600 dark:text-amber-400">~ {f}</li>
-                          ))}
-                          {delta.deletedFiles.slice(0, 25).map((f) => (
-                            <li key={`d-${f}`} className="truncate text-rose-600 dark:text-rose-400">- {f}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground pt-2 text-xs">
-                      Compare any two branches to see exactly which files, functions, classes, and Markdown docs changed when switching branches.
-                    </p>
-                  )}
-                </TabsContent>
-
-                <TabsContent value="source" className="space-y-3 pt-3 text-xs">
-                  {!selectedSource ? (
-                    <p className="text-muted-foreground py-6 text-center">Click any source or citation to inspect its details.</p>
-                  ) : selectedSource.kind === "doc" ? (
-                    <div className="space-y-2">
-                      <div className="font-medium">{selectedSource.doc.title}</div>
-                      <div className="text-muted-foreground font-mono text-[11px]">{selectedSource.doc.path} · {selectedSource.doc.wordCount} words</div>
-                      {selectedSource.doc.headings.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {selectedSource.doc.headings.map((h) => (
-                            <Badge key={h} variant="secondary" className="text-[10px]">{h}</Badge>
-                          ))}
-                        </div>
-                      )}
-                      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/30 p-2.5 font-sans text-xs leading-relaxed">
-                        {selectedSource.doc.excerpt}
-                      </pre>
-                    </div>
-                  ) : selectedSource.kind === "file" ? (
-                    <div className="space-y-2">
-                      <div className="break-all font-mono font-medium">{selectedSource.file.path}</div>
-                      <div className="text-muted-foreground">
-                        {selectedSource.file.category} · {selectedSource.file.lines} lines · {selectedSource.file.symbolCount} symbols
-                      </div>
-                      <div className="rounded-lg border bg-muted/30 p-2.5">{selectedSource.file.summary}</div>
-                      {selectedSource.file.imports.length > 0 && (
-                        <div>
-                          <div className="mb-1 font-medium">Imports ({selectedSource.file.imports.length})</div>
-                          <ul className="max-h-56 space-y-0.5 overflow-y-auto font-mono text-[11px]">
-                            {selectedSource.file.imports.map((imp) => (
-                              <li key={imp} className="truncate">{imp}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  ) : selectedSource.kind === "symbol" ? (
-                    <div className="space-y-2">
-                      <Badge>{selectedSource.symbol.kind}</Badge>
-                      <pre className="whitespace-pre-wrap rounded-lg border bg-muted/30 p-2.5 font-mono text-xs">
-                        {selectedSource.symbol.signature || selectedSource.symbol.name}
-                      </pre>
-                      <div className="text-muted-foreground font-mono">
-                        {selectedSource.symbol.file}:{selectedSource.symbol.line}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="font-mono font-medium">{selectedSource.commit.sha}</div>
-                      <div className="rounded-lg border bg-muted/30 p-2.5">{selectedSource.commit.subject}</div>
-                      <div className="text-muted-foreground">
-                        {selectedSource.commit.author} · {selectedSource.commit.date}
-                      </div>
-                    </div>
-                  )}
-                </TabsContent>
-              </Tabs>
-            </CardHeader>
-          </Card>
-        </div>
       </div>
-      </div>
-    </Page>
+    </div>
   );
 }

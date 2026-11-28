@@ -1,0 +1,21 @@
+{
+ "tool": "press_key",
+ "args": {
+  "pid": 10600,
+  "window_id": 7866256,
+  "key": "escape",
+  "delivery_mode": "background"
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "Invalid window handle. (0x80070578)"
+   }
+  ],
+  "structuredContent": {
+   "code": "tool_invocation_failed"
+  },
+  "isError": true
+ }
+}

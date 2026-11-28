@@ -1,11 +1,14 @@
 import * as React from "react";
 import {
   Activity,
+  AlertTriangle,
   Bot,
+  Camera,
   CheckCircle2,
   Code2,
   Copy,
   FlaskConical,
+  History,
   Loader2,
   Monitor,
   Play,
@@ -14,7 +17,10 @@ import {
   Save,
   Server,
   ShieldAlert,
+  ShieldCheck,
+  Square,
   Trash2,
+  Wand2,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,8 +32,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { FullQaCard } from "@/components/app/full-qa-card";
 import { Page, PageHeader, ResultView } from "@/components/app/page";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
+import { applyFullQaEvent, emptyView, viewFromResult } from "@/lib/full-qa";
+import type { FqResult, FqView } from "@/lib/full-qa";
 import { cn } from "@/lib/utils";
 
 type CategoryId = "app-mcp" | "ui" | "code-qe" | "security" | "api-load" | "backend";
@@ -65,9 +74,34 @@ interface StepOutcome {
   label: string;
   toolUsed: string;
   target?: string;
-  status: "passed" | "failed" | "skipped";
+  status: "passed" | "failed" | "skipped" | "flaky";
+  healed?: { from: string; to: string };
   durationMs: number;
   detail: string;
+  screenshotDataUrl?: string;
+  diagnostics?: string[];
+}
+
+interface AutoRunSummary {
+  suiteName: string;
+  ok: boolean;
+  passed: number;
+  failed: number;
+  flaky?: number;
+  healed?: number;
+  diagnosticsCount?: number;
+  durationMs: number;
+  defectIds: string[];
+  discoveredSelectors?: Record<string, string>;
+  generatedSteps?: AppQaStepDraft[];
+}
+
+interface FullQaRunListItem {
+  runId: string;
+  app: string;
+  verdict: string;
+  durationMs: number;
+  totals?: { passed: number; failed: number };
 }
 
 const CATEGORIES: readonly {
@@ -118,16 +152,34 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
   const [selectorsJson, setSelectorsJson] = React.useState('{\n  "primaryBtn": "[data-testid=\'new-order-btn\']"\n}');
   const [steps, setSteps] = React.useState<AppQaStepDraft[]>(DEFAULT_STEPS);
   const [autoGoal, setAutoGoal] = React.useState("Explore visible buttons, verify forms/modals respond cleanly, and capture evidence");
+  const [autoMaxSteps, setAutoMaxSteps] = React.useState("10");
+  const [safeMode, setSafeMode] = React.useState(true);
+  const [includeInputs, setIncludeInputs] = React.useState(true);
+  const [checkDiagnostics, setCheckDiagnostics] = React.useState(true);
+  const [captureScreenshots, setCaptureScreenshots] = React.useState(true);
   const [useAiAuto, setUseAiAuto] = React.useState(false);
   const [liveSteps, setLiveSteps] = React.useState<StepOutcome[]>([]);
+  const [lastAutoRun, setLastAutoRun] = React.useState<AutoRunSummary | null>(null);
+  const autoAbortRef = React.useRef<AbortController | null>(null);
+
+  const [fullQaView, setFullQaView] = React.useState<FqView | null>(null);
+  const [fullQaRunning, setFullQaRunning] = React.useState(false);
+  const [fullQaRuns, setFullQaRuns] = React.useState<FullQaRunListItem[]>([]);
+  const fullQaAbortRef = React.useRef<AbortController | null>(null);
 
   const loadAppMcpState = React.useCallback(async () => {
-    const r = await apiGet<{ suites: AppQaSuiteLite[]; servers: McpServerLite[] }>("/api/qa/app-mcp/suites");
+    const [r, fr] = await Promise.all([
+      apiGet<{ suites: AppQaSuiteLite[]; servers: McpServerLite[] }>("/api/qa/app-mcp/suites"),
+      apiGet<{ runs: FullQaRunListItem[] }>("/api/qa/full"),
+    ]);
     if (r.ok) {
       setSuites(Array.isArray(r.data.suites) ? r.data.suites : []);
       const srvs = Array.isArray(r.data.servers) ? r.data.servers : [];
       setMcpServers(srvs);
       if (!selectedServerId && srvs[0]) setSelectedServerId(srvs[0].id);
+    }
+    if (fr.ok && Array.isArray(fr.data.runs)) {
+      setFullQaRuns(fr.data.runs.slice(0, 8));
     }
   }, [selectedServerId]);
 
@@ -230,31 +282,135 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
       toast.error("Connect or select a Target App MCP server first.");
       return;
     }
+    const ctrl = new AbortController();
+    autoAbortRef.current = ctrl;
     setBusy(true);
     setLiveSteps([]);
+    setLastAutoRun(null);
     setOutputTitle("Autonomous Human QA Exploration");
     try {
       await streamNdjson(
         "/api/qa/app-mcp/autonomous",
-        { serverId: selectedServerId, goal: autoGoal.trim(), maxSteps: 6, useModel: useAiAuto },
+        {
+          serverId: selectedServerId,
+          goal: autoGoal.trim(),
+          maxSteps: Number(autoMaxSteps) || 10,
+          useModel: useAiAuto,
+          safeMode,
+          includeInputs,
+          checkDiagnostics,
+          captureScreenshots,
+        },
         (ev) => {
           if (ev["type"] === "step" && ev["outcome"]) {
             setLiveSteps((prev) => [...prev, ev["outcome"] as StepOutcome]);
           } else if (ev["type"] === "done" && ev["result"]) {
-            const res = ev["result"] as { ok: boolean; passed: number; failed: number };
+            const res = ev["result"] as AutoRunSummary;
+            setLastAutoRun(res);
             setOutput(res);
-            if (res.ok) toast.success(`Autonomous QA finished (${res.passed} checks)`);
-            else toast.error(`Autonomous QA found ${res.failed} failure(s)`);
+            if (res.ok) toast.success(`Autonomous QA passed (${res.passed} checks)`);
+            else toast.error(`Autonomous QA found ${res.failed} failure(s)${res.flaky ? `, ${res.flaky} flaky` : ""}`);
           } else if (ev["type"] === "error") {
             const msg = String(ev["error"] || ev["message"] || "Autonomous QA failed");
             setOutput({ error: msg });
             toast.error(msg);
           }
         },
+        ctrl.signal,
       );
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") toast.message("Autonomous QA stopped.");
     } finally {
+      autoAbortRef.current = null;
       setBusy(false);
     }
+  }
+
+  async function runFullMultiLayerQa() {
+    const appLabel = mcpServers.find((x) => x.id === selectedServerId)?.name || matchTitle.trim() || "app";
+    const ctrl = new AbortController();
+    fullQaAbortRef.current = ctrl;
+    setFullQaRunning(true);
+    setFullQaView(emptyView());
+    setOutputTitle(`Full Multi-Layer QA (${appLabel})`);
+    try {
+      await streamNdjson(
+        "/api/qa/full/run",
+        {
+          app: appLabel,
+          ...(selectedServerId ? { serverId: selectedServerId } : {}),
+          ...(baseUrl.trim() ? { apiUrl: baseUrl.trim() } : {}),
+        },
+        (ev) => {
+          if (ev["kind"]) {
+            setFullQaView((prev) => applyFullQaEvent(prev ?? emptyView(), ev));
+          }
+          if (ev["kind"] === "done" && ev["result"]) {
+            setOutput(ev["result"]);
+            const r = ev["result"] as FqResult;
+            if (r.verdict === "passed") toast.success(`Full QA passed (${r.totals.passed} checks)`);
+            else toast.message(`Full QA finished: ${r.verdict}`);
+          } else if (ev["kind"] === "error" || ev["type"] === "error") {
+            const msg = String(ev["error"] || ev["message"] || "Full QA failed");
+            setOutput({ error: msg });
+            toast.error(msg);
+          }
+        },
+        ctrl.signal,
+      );
+      await loadAppMcpState();
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") toast.message("Full QA stopped.");
+    } finally {
+      fullQaAbortRef.current = null;
+      setFullQaRunning(false);
+    }
+  }
+
+  async function openSavedFullQaRun(runId: string) {
+    const r = await apiGet<{ run: FqResult }>(`/api/qa/full/${encodeURIComponent(runId)}`);
+    if (r.ok && r.data.run) {
+      setFullQaView(viewFromResult(r.data.run));
+      setOutputTitle(`Full QA Run ${r.data.run.runId}`);
+      setOutput(r.data.run);
+    } else {
+      toast.error(r.error || "Could not load Full QA run.");
+    }
+  }
+
+  function applyHealedSelector(from: string, to: string) {
+    try {
+      const parsed = JSON.parse(selectorsJson || "{}") as Record<string, string>;
+      let updated = false;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v === from) {
+          parsed[k] = to;
+          updated = true;
+        }
+      }
+      if (updated) setSelectorsJson(JSON.stringify(parsed, null, 2));
+    } catch { /* ignore */ }
+    setSteps((prev) => prev.map((s) => (s.target === from ? { ...s, target: to } : s)));
+    toast.success(`Applied healed selector ${to}`);
+  }
+
+  function loadAutonomousAsSuite() {
+    if (!lastAutoRun?.generatedSteps?.length) return;
+    const srvName = mcpServers.find((x) => x.id === selectedServerId)?.name || "App";
+    setSuiteName(`${srvName} Auto-Generated Flow`);
+    if (lastAutoRun.discoveredSelectors && Object.keys(lastAutoRun.discoveredSelectors).length > 0) {
+      setSelectorsJson(JSON.stringify(lastAutoRun.discoveredSelectors, null, 2));
+    }
+    setSteps(
+      lastAutoRun.generatedSteps.map((s, i) => ({
+        id: s.id || `step-${i + 1}`,
+        action: (s.action as AppStepAction) || "click",
+        label: s.label || `Step ${i + 1}`,
+        target: s.target || "",
+        value: s.value || "",
+      })),
+    );
+    toast.success("Loaded autonomous steps into the Suite Builder — click Save Suite to persist.");
   }
 
   async function run(title: string, fn: () => Promise<{ ok: boolean; data: unknown; error?: string }>) {
@@ -444,44 +600,132 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
                 </CardContent>
               </Card>
 
-              {/* Autonomous Human-Like Exploration */}
+              {/* Autonomous Human-Like Exploration & Full 11-Layer QA */}
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-sm">
-                    <Bot className="size-4 text-primary" />
-                    Autonomous Human-Like App QA
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    REO reads the live UI element snapshot (`data-testid`, `aria-label`, buttons) and clicks/verifies controls autonomously, logging any failure directly to Defects.
-                  </CardDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <Bot className="size-4 text-primary" />
+                        Autonomous Human-Like App QA
+                      </CardTitle>
+                      <CardDescription className="text-xs">
+                        Multi-turn live UI explorer: re-snapshots after clicks to discover dialogs &amp; routes, safely tests inputs, monitors console/network errors, captures evidence, and exports reusable suites.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="outline" className="gap-1 text-[11px]">
+                      <ShieldCheck className="size-3 text-emerald-500" />
+                      {safeMode ? "Safe Mode" : "Unrestricted"}
+                    </Badge>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  <div className="grid gap-1">
-                    <Label htmlFor="auto-qa-goal" className="text-xs">QA Goal / Scenario</Label>
-                    <Input id="auto-qa-goal" value={autoGoal} onChange={(e) => setAutoGoal(e.target.value)} className="h-8 text-xs" />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Switch id="auto-qa-ai" checked={useAiAuto} onCheckedChange={setUseAiAuto} />
-                      <Label htmlFor="auto-qa-ai" className="text-xs font-normal">Use AI model to plan UI clicks from snapshot</Label>
+                  <div className="grid gap-2 sm:grid-cols-[1fr_130px]">
+                    <div className="grid gap-1">
+                      <Label htmlFor="auto-qa-goal" className="text-xs">QA Goal / Scenario</Label>
+                      <Input id="auto-qa-goal" value={autoGoal} onChange={(e) => setAutoGoal(e.target.value)} className="h-8 text-xs" />
                     </div>
-                    {onFullQa && (
-                      <Button type="button" size="sm" variant="outline" disabled={busy || !selectedServerId} onClick={() => {
-                        const name = mcpServers.find((x) => x.id === selectedServerId)?.name ?? "";
-                        const app = name.toLowerCase().split(/[^a-z0-9]+/).reverse().find((w) => w.length > 1 && !["the", "app", "dev", "mcp", "local"].includes(w));
-                        if (app) onFullQa(`do full QA test on ${app}`);
-                      }}>
-                        <Play className="size-3.5" />
-                        Full QA (real clicks) in chat
+                    <div className="grid gap-1">
+                      <Label htmlFor="auto-qa-steps" className="text-xs">Max Steps</Label>
+                      <Select value={autoMaxSteps} onValueChange={setAutoMaxSteps}>
+                        <SelectTrigger id="auto-qa-steps" className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="5">5 steps</SelectItem>
+                          <SelectItem value="10">10 steps</SelectItem>
+                          <SelectItem value="15">15 steps</SelectItem>
+                          <SelectItem value="25">25 steps</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2 rounded-lg border bg-muted/30 p-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="flex items-center gap-2">
+                      <Switch id="auto-qa-safe" checked={safeMode} onCheckedChange={setSafeMode} />
+                      <Label htmlFor="auto-qa-safe" className="text-xs font-normal">Safe Mode (skip delete/logout)</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Switch id="auto-qa-inputs" checked={includeInputs} onCheckedChange={setIncludeInputs} />
+                      <Label htmlFor="auto-qa-inputs" className="text-xs font-normal">Test form inputs safely</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Switch id="auto-qa-diag" checked={checkDiagnostics} onCheckedChange={setCheckDiagnostics} />
+                      <Label htmlFor="auto-qa-diag" className="text-xs font-normal">Monitor console/JS errors</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Switch id="auto-qa-shot" checked={captureScreenshots} onCheckedChange={setCaptureScreenshots} />
+                      <Label htmlFor="auto-qa-shot" className="text-xs font-normal">Capture screenshots</Label>
+                    </div>
+                    <div className="flex items-center gap-2 sm:col-span-2">
+                      <Switch id="auto-qa-ai" checked={useAiAuto} onCheckedChange={setUseAiAuto} />
+                      <Label htmlFor="auto-qa-ai" className="text-xs font-normal">Use AI model to plan adaptive next steps</Label>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {fullQaRuns.length > 0 && (
+                        <Select onValueChange={(id) => void openSavedFullQaRun(id)}>
+                          <SelectTrigger className="h-8 w-52 text-xs" aria-label="Inspect past Full QA run">
+                            <History className="mr-1.5 size-3.5 text-muted-foreground" />
+                            <SelectValue placeholder={`Past Full QA runs (${fullQaRuns.length})`} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {fullQaRuns.map((fr) => (
+                              <SelectItem key={fr.runId} value={fr.runId}>
+                                {fr.app} · {fr.verdict} ({fr.runId})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {onFullQa && (
+                        <Button type="button" size="sm" variant="ghost" disabled={busy || fullQaRunning || !selectedServerId} onClick={() => {
+                          const name = mcpServers.find((x) => x.id === selectedServerId)?.name ?? "";
+                          const app = name.toLowerCase().split(/[^a-z0-9]+/).reverse().find((w) => w.length > 1 && !["the", "app", "dev", "mcp", "local"].includes(w));
+                          onFullQa(`do full QA test on ${app || name || "app"}`);
+                        }}>
+                          Open in Chat
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || fullQaRunning || (!selectedServerId && !matchTitle.trim())}
+                        onClick={() => void runFullMultiLayerQa()}
+                      >
+                        {fullQaRunning ? <Loader2 className="size-3.5 animate-spin" /> : <FlaskConical className="size-3.5" />}
+                        Run Full 11-Layer QA
                       </Button>
-                    )}
-                    <Button type="button" size="sm" disabled={busy || !selectedServerId} onClick={() => void runAutonomousExplore()}>
-                      {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Bot className="size-3.5" />}
-                      Run Autonomous Human QA
-                    </Button>
+                      {busy && autoAbortRef.current ? (
+                        <Button type="button" size="sm" variant="destructive" onClick={() => autoAbortRef.current?.abort()}>
+                          <Square className="size-3.5" />
+                          Stop Explore
+                        </Button>
+                      ) : (
+                        <Button type="button" size="sm" disabled={busy || fullQaRunning || !selectedServerId} onClick={() => void runAutonomousExplore()}>
+                          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Bot className="size-3.5" />}
+                          Run Autonomous QA
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>
+
+              {fullQaView && (
+                <FullQaCard
+                  view={fullQaView}
+                  running={fullQaRunning}
+                  onStop={() => fullQaAbortRef.current?.abort()}
+                  onRerun={() => void runFullMultiLayerQa()}
+                />
+              )}
 
               {/* Selenium-Style Test Case Builder & Saved Suites */}
               <Card>
@@ -641,22 +885,76 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
               {liveSteps.length > 0 && (
                 <Card>
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">Live Step Execution Trace ({liveSteps.length})</CardTitle>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <CardTitle className="text-sm">Live Step Execution Trace ({liveSteps.length})</CardTitle>
+                        {lastAutoRun && (
+                          <div className="flex flex-wrap gap-1.5 text-[11px]">
+                            <Badge variant="secondary" className="text-emerald-600 dark:text-emerald-400">{lastAutoRun.passed} passed</Badge>
+                            {lastAutoRun.failed > 0 && <Badge variant="destructive">{lastAutoRun.failed} failed</Badge>}
+                            {(lastAutoRun.flaky ?? 0) > 0 && <Badge variant="outline" className="text-amber-600 dark:text-amber-400">{lastAutoRun.flaky} flaky</Badge>}
+                            {(lastAutoRun.healed ?? 0) > 0 && <Badge variant="outline">{lastAutoRun.healed} healed</Badge>}
+                            {lastAutoRun.defectIds.length > 0 && <Badge variant="destructive">{lastAutoRun.defectIds.length} defect(s)</Badge>}
+                            <Badge variant="outline" className="font-mono">{(lastAutoRun.durationMs / 1000).toFixed(1)}s</Badge>
+                          </div>
+                        )}
+                      </div>
+                      {lastAutoRun?.generatedSteps && lastAutoRun.generatedSteps.length > 0 && (
+                        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={loadAutonomousAsSuite}>
+                          <Wand2 className="size-3" />
+                          Load as Regression Suite
+                        </Button>
+                      )}
+                    </div>
                   </CardHeader>
-                  <CardContent className="space-y-1.5">
+                  <CardContent className="space-y-2">
                     {liveSteps.map((ls, i) => (
-                      <div key={i} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {ls.status === "passed" ? (
-                            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
-                          ) : (
-                            <XCircle className="size-3.5 shrink-0 text-destructive" />
-                          )}
-                          <span className="font-medium">{ls.label}</span>
-                          <code className="text-muted-foreground font-mono text-[11px]">{ls.toolUsed}</code>
-                          {ls.target && <code className="bg-muted rounded px-1 font-mono text-[11px]">{ls.target}</code>}
+                      <div key={i} className="space-y-1.5 rounded-lg border px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            {ls.status === "passed" ? (
+                              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+                            ) : ls.status === "flaky" ? (
+                              <AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
+                            ) : (
+                              <XCircle className="size-3.5 shrink-0 text-destructive" />
+                            )}
+                            <span className="font-medium">{ls.label}</span>
+                            <code className="text-muted-foreground font-mono text-[11px]">{ls.toolUsed}</code>
+                            {ls.target && <code className="bg-muted rounded px-1 font-mono text-[11px]">{ls.target}</code>}
+                            {ls.status === "flaky" && <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">flaky</Badge>}
+                            {ls.healed && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-5 gap-1 px-1.5 text-[10px]"
+                                onClick={() => applyHealedSelector(ls.healed!.from, ls.healed!.to)}
+                              >
+                                <Wand2 className="size-2.5" />
+                                Apply healed: {ls.healed.to}
+                              </Button>
+                            )}
+                          </div>
+                          <span className="text-muted-foreground font-mono text-[11px]">{ls.durationMs}ms</span>
                         </div>
-                        <span className="text-muted-foreground font-mono text-[11px]">{ls.durationMs}ms</span>
+                        {ls.detail && (
+                          <p className="text-muted-foreground break-words pl-5 text-[11px]">{ls.detail}</p>
+                        )}
+                        {ls.diagnostics && ls.diagnostics.length > 0 && (
+                          <div className="ml-5 rounded border border-destructive/30 bg-destructive/5 px-2 py-1 text-[11px] text-destructive">
+                            {ls.diagnostics.map((d, di) => <div key={di}>{d}</div>)}
+                          </div>
+                        )}
+                        {ls.screenshotDataUrl?.startsWith("data:image/") && (
+                          <div className="pl-5 pt-1">
+                            <div className="text-muted-foreground mb-1 flex items-center gap-1 text-[10px]">
+                              <Camera className="size-3" />
+                              Captured evidence
+                            </div>
+                            <img src={ls.screenshotDataUrl} alt={`Evidence for ${ls.label}`} className="max-h-48 rounded-md border object-contain" />
+                          </div>
+                        )}
                       </div>
                     ))}
                   </CardContent>

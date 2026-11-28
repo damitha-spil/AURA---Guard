@@ -188,6 +188,8 @@ test("agy /usage: one bar per group and window, short window first; a model answ
     ["Gemini · 5-hour", 96.5, 18000], ["Gemini · Weekly", 30.5, 604800], ["Claude & GPT · 5-hour", 0, 18000]]);
   assert.equal(windowsFromAgyUsage(JSON.stringify({ status: "SUCCESS", response: "It looks like you typed /usage" })), null);
   assert.equal(windowsFromAgyUsage("not json"), null);
+  const epochReset = windowsFromAgyUsage(JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" }] }] } } }));
+  assert.deepEqual(epochReset, [{ label: "Claude & GPT · 5-hour", percentLeft: 100, resetsAt: null, windowSeconds: 18000 }]);
 });
 
 test("claude /usage text: percent left and reset times in the named zone", () => {

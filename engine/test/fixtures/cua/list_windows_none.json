@@ -1,0 +1,19 @@
+{
+ "tool": "list_windows",
+ "args": {
+  "app": "zzzznomatch"
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ Found 0 window(s) across 0 app(s); 0 on-screen. (SkyLight Space SPIs unavailable — on_current_space / space_ids omitted.)"
+   }
+  ],
+  "structuredContent": {
+   "_legacy_windows": [],
+   "current_space_id": null,
+   "windows": []
+  }
+ }
+}

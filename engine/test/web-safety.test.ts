@@ -32,7 +32,8 @@ test("web: no markdown-to-HTML library is installed", () => {
 test("web: no link or frame takes its address from data", () => {
   // A new dynamic href, src or navigation needs its own protocol check and a test here.
   // The one image is a stored attachment whose address comes from attachmentUrl (lib/chat.ts), which accepts only two engine ids.
-  assert.deepEqual(using(/\b(href|src|formAction)=\{|<form\b[^>]*\saction=/), ["components/app/attachments.tsx", "components/app/full-qa-card.tsx"]);
+  assert.deepEqual(using(/\b(href|src|formAction)=\{|<form\b[^>]*\saction=/), ["views/QaLabView.tsx", "components/app/attachments.tsx", "components/app/full-qa-card.tsx"]);
+  // QaLabView shows a saved step screenshot only when its address starts with data:image/ (see that file).
   // The Full QA card has one <img src>, built by fullQaPictureUrl: a same-origin engine path, never a data address.
   const card = files.find((f) => f.name === "components/app/full-qa-card.tsx")!.text;
   assert.equal((card.match(/\b(?:src|href)=\{/g) ?? []).length, 1);

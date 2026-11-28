@@ -8,6 +8,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { GUARD_ROOT } from "../config.ts";
 import type { CommandContext } from "./main.ts";
 
 const StepSchema = z.object({
@@ -118,7 +119,8 @@ export const dailyCommands: Record<string, (ctx: CommandContext) => Promise<numb
     // No terminal means nobody can answer, so it counts as unattended.
     const unattended = flags["unattended"] === true || !process.stdin.isTTY;
     const date = localToday();
-    const mainTs = join(cfg.root, "engine", "src", "cli", "main.ts");
+    // The program files are not under cfg.root in an installed REO.
+    const mainTs = join(GUARD_ROOT, "engine", "src", "cli", "main.ts");
 
     out(copy.start(date, steps.length));
     const results: StepResult[] = [];

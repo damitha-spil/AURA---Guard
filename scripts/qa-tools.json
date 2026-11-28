@@ -1,6 +1,12 @@
 {
   "winget": [
     {
+      "name": "git",
+      "command": "git",
+      "id": "Git.Git",
+      "version": "2.56.1"
+    },
+    {
       "name": "gitleaks",
       "command": "gitleaks",
       "id": "Gitleaks.Gitleaks",
@@ -61,15 +67,15 @@
       "installable": false,
       "command": "node",
       "purpose": "Runs the REO engine.",
-      "note": "Prerequisite: the installer must supply Node 24 or later. REO cannot start without it."
+      "note": "The installer includes it. A source checkout needs Node 24 or later installed."
     },
     {
       "name": "git",
       "required": true,
-      "installable": false,
+      "installable": true,
       "command": "git",
       "purpose": "Reads repositories (read-only commands).",
-      "note": "Prerequisite (Git for Windows, GPL-2.0)."
+      "note": "Git for Windows (GPL-2.0), installed with winget. Windows may ask for administrator approval. REO cannot read repositories without it."
     },
     {
       "name": "webview2",

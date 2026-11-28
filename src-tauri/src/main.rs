@@ -35,17 +35,44 @@ fn extract_url(line: &str) -> Option<String> {
     }
 }
 
-fn main() {
-    let root = resolve_guard_root();
-    let entry = root.join("bin").join("aura-guard.mjs");
+/// An installed build keeps its own Node and app files next to the exe. Returns (node, entry, home).
+fn installed_layout() -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let node = dir.join("node").join("node.exe");
+    let entry = dir.join("app").join("bin").join("reo-installed.mjs");
+    if !(node.exists() && entry.exists()) {
+        return None;
+    }
+    // Per-user data lives outside the (possibly read-only) install folder.
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    Some((node, entry, base.join("SPIL REO").join("home")))
+}
 
-    let mut cmd = Command::new("node");
-    cmd.arg(&entry)
-        .arg("ui")
-        .arg("--no-open")
-        .current_dir(&root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+fn main() {
+    let mut cmd;
+    if let Some((node, entry, home)) = installed_layout() {
+        let _ = std::fs::create_dir_all(&home);
+        cmd = Command::new(node);
+        cmd.arg("--experimental-strip-types")
+            .arg("--disable-warning=ExperimentalWarning")
+            .arg(&entry)
+            .arg("ui")
+            .arg("--no-open")
+            .env("REO_HOME", &home)
+            .current_dir(&home)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+    } else {
+        let root = resolve_guard_root();
+        let entry = root.join("bin").join("aura-guard.mjs");
+        cmd = Command::new("node");
+        cmd.arg(&entry)
+            .arg("ui")
+            .arg("--no-open")
+            .current_dir(&root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+    }
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -54,13 +81,14 @@ fn main() {
     let stdout = child.stdout.take().expect("Missing engine stdout");
 
     let mut launch_url: Option<String> = None;
-    let reader = BufReader::new(stdout);
-    for line in reader.lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(stdout);
+    for line in (&mut reader).lines().map_while(Result::ok) {
         if let Some(u) = extract_url(&line) {
             launch_url = Some(u);
             break;
         }
     }
+    std::thread::spawn(move || for _ in reader.lines() {});
 
     let app = tauri::Builder::default()
         .manage(EngineChild(Mutex::new(Some(child))))

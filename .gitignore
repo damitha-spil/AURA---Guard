@@ -48,3 +48,7 @@ web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
 REO_ARCHITECTURE_V2.md
+
+# Installer staging, downloads (npm run desktop:bundle). Never commit the Node runtime.
+src-tauri/bundle-stage/
+src-tauri/bundle-cache/

@@ -31,7 +31,7 @@ export function windowsFromAgyUsage(stdout: string): StoredWindow[] | null {
       const reset = Date.parse(b.reset_time);
       out.push({
         label: `${name} · ${kind}`, percentLeft: percent(b.remaining_fraction * 100),
-        resetsAt: Number.isFinite(reset) ? new Date(reset).toISOString() : null, windowSeconds: kind === "5-hour" ? FIVE_HOURS : WEEK,
+        resetsAt: Number.isFinite(reset) && reset > 0 ? new Date(reset).toISOString() : null, windowSeconds: kind === "5-hour" ? FIVE_HOURS : WEEK,
       });
     }
   }

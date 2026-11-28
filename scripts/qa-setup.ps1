@@ -73,12 +73,14 @@ function Get-VerifiedAsset($Spec, [string]$Dir) {
 Update-SessionPath
 if (($env:Path -split ';') -notcontains $toolDir) { if ($CheckOnly) { $env:Path += ";$toolDir" } else { Add-UserPath $toolDir } }
 
-foreach ($need in 'node', 'npm', 'git') {
-  if (-not (Test-Tool $need)) { throw "$need is required first. Install Node.js 24 or later and Git, then run this again." }
-}
-
 # npm install only makes sense in a source checkout. An installed REO has no package.json to install from.
-$isCheckout = (Test-Path (Join-Path $repo 'package.json')) -and (Test-Path (Join-Path $repo 'enginesrc'))
+$isCheckout = (Test-Path (Join-Path $repo 'package.json')) -and (Test-Path (Join-Path $repo '.git'))
+# A checkout needs its own Node. An installed REO brings one. Git is installed below if missing.
+if ($isCheckout -and -not $CheckOnly) {
+  foreach ($need in 'node', 'npm') {
+    if (-not (Test-Tool $need)) { throw "$need is required first. Install Node.js 24 or later, then run this again." }
+  }
+}
 if ($isCheckout) { Install-Step 'npm packages' { (Test-Path (Join-Path $repo 'node_modules\playwright-core')) -and (Test-Path (Join-Path $repo 'node_modules\selenium-webdriver')) -and (Test-Path (Join-Path $repo 'node_modules\axe-core')) } {
   Push-Location $repo
   try { & npm.cmd install; if ($LASTEXITCODE -ne 0) { throw "npm install exit $LASTEXITCODE" } } finally { Pop-Location }

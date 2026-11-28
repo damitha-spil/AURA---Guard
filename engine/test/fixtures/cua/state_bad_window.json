@@ -1,0 +1,19 @@
+{
+ "tool": "get_window_state",
+ "args": {
+  "pid": 21936,
+  "window_id": 99
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "No window with window_id 99 exists. Call `list_windows({\"pid\": 21936})` for candidates."
+   }
+  ],
+  "structuredContent": {
+   "code": "tool_invocation_failed"
+  },
+  "isError": true
+ }
+}

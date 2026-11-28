@@ -6,6 +6,39 @@
 
 ---
 
+## Cua client vs the real driver 0.68.0: findings, 2026-11-29 (Claude, cua agent)
+
+- **Checked against the real driver** (`cua-driver describe <tool>` plus real `cua-driver mcp` calls over stdio, on a throwaway WinForms window I opened myself; the binary is `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`, not on PATH in Git Bash). No click or key went to Aura, REO, an editor or a browser.
+- **The old client was wrong in these ways:** results come in `structuredContent` (the text part is a sentence, not JSON); `list_windows` gives `app_name`, integer `window_id`, `bounds`, `minimized`, `is_on_screen` (no process name, no elevation field); `get_window_state` returns Markdown unless `tree_format:"elements"`, rows use `label` and `frame {x,y,w,h}` (no `name`/`text`/`bounds`); `window_id` must be an integer and tokens look like `s00000001:3`; `set_window_frame` needs x, y, width, height and rejects `delivery_mode`; `scroll` takes `direction`/`by`/`amount` (no `delta_y`); keys are lower case (`return`, `escape`) with a `modifiers` array; `type_text` needs `pid` beside the token.
+- **Dialogs:** an owned dialog shows up as its own row in `list_windows` (same pid, new window_id; no owner field) and is also nested in the owner's tree. Escape via `press_key` closed it, but the call returned an error ("Invalid window handle") because the key-up hit a destroyed window: confirm by reading the window list, not by the call result. A click that opens a modal dialog once blocked for over 20 s: treat a timeout as unknown and look for a dialog.
+- **File picker:** found by an Edit "File name:" plus Button "Cancel". `type_text` with a token wrote the path (read back confirmed) but appends to existing text. `set_value` on that field fails (`option_not_found`).
+- **Minimize/restore: not safe.** Clicking the title-bar Minimize works in the background, but Restore is refused (`window_minimized`) and `set_window_frame` refuses a minimized window; only `bring_to_front` would restore it, and that stays blocked. Not driven.
+- **Click results** are mostly `effect: "unverifiable"`; never report a click as proven by that.
+- A form I opened was closed or moved by someone else twice while I tested; not by me.
+
+## Cua client fixed and native checks added, 2026-11-29 (Claude, cua agent)
+
+- **Code:** `engine/src/qa/cua_client.ts` rewritten for the real 0.68.0 shapes (structuredContent, `tree_format:"elements"`, integer window ids, `app_name`, new `listWindows(pid)`, `scroll`, `setWindowFrame(..., at)`, no foreground delivery ever). New `engine/src/qa/cua_native.ts` (dialogs, file pickers, resize with restore, title-bar presence, optional Close). `full-qa-layers.ts` `cuaLayer` runs them and reports each as PASSED/FAILED/SKIPPED; `types.ts` got `cuaDriver.testClose`. No tool added to the allow-list. Fixed the missing `ForbiddenList` import in `app-mcp-qa.ts` (another session had added it too).
+- **Tests:** new `engine/test/cua-real-shapes.test.ts` plus fixtures in `engine/test/fixtures/cua/`; old fakes in `cua-harness.test.ts` and `qa-hybrid-dsl.test.ts` moved to the real shape. Skill `qa-cua-driver` updated.
+- **Checks:** `npx tsc -p engine --noEmit` and `-p engine/tsconfig.test.json` clean; `npm test` 492 pass, 1 fail (`web: no link or frame takes its address from data`, in web/, not mine); `git diff --check` clean (CRLF warnings only).
+- **Real driver:** schemas, list_windows, get_window_state, click, type_text into a file picker, press_key Escape on a dialog, set_window_frame, minimize and refused restore, all on my own WinForms probe windows. **Mock/fixture only:** `cuaLayer` end to end, `handleNewDialogs`, `resizeCheck`, `titleBarCheck` code paths (replayed captures, never run live through the new code); the fixture-file-into-picker branch (typed in a manual probe, not through the new code); the `background_unavailable` mapping (never seen from the real driver); elevation (driver gives no field). Four fixtures (`click_*`, `list_windows_minimized`) were rewritten from output I saw, not saved raw.
+- **Not done:** live Full QA run against a real app; scroll never called for real.
+
+---
+
+---
+
+## Self-contained Windows installer, 2026-11-29 (Claude, packaging agent)
+
+- **What:** `npm run desktop:bundle` = web build, `scripts/stage-desktop.mjs` (allow-listed copy into `src-tauri/bundle-stage/app`, pinned Node 24.22.3 from nodejs.org with SHA-256 checked twice into `bundle-stage/node`, `npm ci --omit=dev`, then a privacy check of every staged file), then `cargo tauri build --config src-tauri/tauri.bundle.conf.json` (NSIS, per user, embedded WebView2 bootstrapper). Bundle settings are in the separate config so `cargo check` and `tauri dev` are unchanged.
+- **Installed layout:** `main.rs` uses `<exe dir>/node/node.exe` + `app/bin/reo-installed.mjs` when present (else the old dev path). `bin/reo-installed.mjs` seeds a per-user home (`%LOCALAPPDATA%\SPIL REO\home`, `engine/src/install/home.ts`: roles, plugin, qa lists, vault templates; edited files are kept), sets `QSB_ROOT`/`REO_INSTALLED`, puts the bundled Node first on PATH, and runs the CLI in-process. All writes (data, vault, logs, QA output, config) go to the home; the install folder is read only. Small engine edits: `mcp/server.ts` honours QSB_ROOT, `commands-daily.ts` uses GUARD_ROOT, `health.ts` web check, `tools.ts` keeps bundled Node on PATH after setup.
+- **Git:** now installable in the Health setup flow (`scripts/qa-tools.json`, winget `Git.Git` 2.56.1, consent via the existing window). `qa-setup.ps1` no longer demands node/npm/git up front (also fixed a typo `enginesrc` that disabled the checkout test). `playwright-core` moved to dependencies (the engine imports it at run time).
+- **Verified:** staged folder copied to a temp dir, started with the bundled Node, PATH of only Windows folders, temp REO_HOME: UI server started, `/api/ping` ok, `/api/health/tools` reports node 24.22.3 and git missing, home seeded, nothing written under the install copy. That process was stopped.
+- **Not verified / gaps:** install on a clean PC or Windows Sandbox; read-only ACL on the install folder (only no-write observed); Git install through winget (not in Windows Sandbox: no winget); installer unsigned (SmartScreen warning); Claude Code plugin `mcp-launch` still needs a checkout; model CLIs (claude, agy) are not bundled; upgrade/uninstall leave the home folder.
+- **Sandbox test:** copy the setup exe in, run it (SmartScreen: More info, Run anyway), start SPIL REO, confirm the window opens and Health lists git as missing; no repo, Node or Git are needed.
+
+---
+
 ## Plan limits from the CLIs, and sign-in fixes, 2026-11-29 (Claude)
 
 - From a second AI session the owner ran: `agy acp --login` is the Antigravity sign-in; `claude auth status` is used for sign-in state.

@@ -41,23 +41,16 @@ function makeFakeCuaTransport(calls: { name: string; args: Record<string, unknow
     async callTool(name, args) {
       calls.push({ name, args });
       if (name === "get_window_state") {
+        const row = (i: number, label: string, x: number, w: number) => ({ element_index: i, element_token: `s00000001:${i}`, role: "Button", label, enabled: true, frame: { x, y: 10, w, h: 30 } });
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                tree: [
-                  { element_token: "t1", role: "button", name: "Orders", text: "Orders", bounds: { x: 10, y: 10, width: 90, height: 30 } },
-                  { element_token: "t2", role: "button", name: "New chat", text: "New chat", bounds: { x: 110, y: 10, width: 90, height: 30 } },
-                  { element_token: "t3", role: "button", name: "Save to SPIL Glass", text: "Save to SPIL Glass", bounds: { x: 220, y: 10, width: 140, height: 30 } },
-                ],
-              }),
-            },
-            ...(args["include_screenshot"] ? [{ type: "image", data: pngTiny, mimeType: "image/png" }] : []),
-          ],
+          content: [{ type: "text", text: "elements" }, ...(args["include_screenshot"] ? [{ type: "image", data: pngTiny, mimeType: "image/png" }] : [])],
+          structuredContent: { snapshot_id: "s00000001", tree_format: "elements", elements_complete: true, truncated: false, elements: [row(0, "Orders", 10, 90), row(1, "New chat", 110, 90), row(2, "Save to SPIL Glass", 220, 140)] },
         };
       }
-      return { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] };
+      if (name === "list_windows") {
+        return { content: [{ type: "text", text: "Found 1" }], structuredContent: { windows: [{ pid: 200, window_id: 2, title: "SPIL AURA", app_name: "personal-agent.exe", bounds: { x: 5, y: 6, width: 1100, height: 760 } }] } };
+      }
+      return { content: [{ type: "text", text: "ok" }], structuredContent: { effect: "confirmed" } };
     },
     async close() {},
   };
@@ -94,16 +87,17 @@ test("tiered safety allows Tier 1 local sandbox actions while hard-blocking Tier
 test("CuaClient normalizes bounds and validates setWindowFrame bounds", async () => {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const client = new CuaClient(makeFakeCuaTransport(calls));
-  const st = await client.getWindowState(200, "w-aura", false);
+  const st = await client.getWindowState(200, "2", false);
   assert.deepEqual(st.tree[0]?.bounds, { x: 10, y: 10, width: 90, height: 30 });
 
-  await client.setWindowFrame(200, "w-aura", 800, 760);
+  await client.setWindowFrame(200, "2", 800, 760);
   const frameCall = calls.find((c) => c.name === "set_window_frame");
   assert.ok(frameCall);
-  assert.equal(frameCall.args["delivery_mode"], "background");
+  assert.equal(frameCall.args["delivery_mode"], undefined); // set_window_frame takes none
+  assert.equal(frameCall.args["x"], 5);
   assert.equal(frameCall.args["width"], 800);
 
-  await assert.rejects(() => client.setWindowFrame(200, "w-aura", 100, 760), /Invalid window frame width/);
+  await assert.rejects(() => client.setWindowFrame(200, "2", 100, 760), /Invalid window frame width/);
 });
 
 test("HybridAuraDriver, JourneyDsl parser/interpreter, LiveSessionController, Recorder, and Explorer", async () => {
@@ -133,7 +127,7 @@ test("HybridAuraDriver, JourneyDsl parser/interpreter, LiveSessionController, Re
     const driver = createHybridDriver({
       cfg,
       cuaClient,
-      window: { pid: 200, windowId: "w-aura", title: "SPIL AURA", processName: "personal-agent.exe" },
+      window: { pid: 200, windowId: "2", title: "SPIL AURA", processName: "personal-agent.exe" },
       forbidden: loadForbidden(cfg.root),
       shotDir: join(dir, "shots"),
     });

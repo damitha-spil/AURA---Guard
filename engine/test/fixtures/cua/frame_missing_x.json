@@ -1,0 +1,23 @@
+{
+ "tool": "set_window_frame",
+ "args": {
+  "pid": 21936,
+  "window_id": 4261412,
+  "width": 800
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "set_window_frame: invalid arguments: missing field `x`\nNext: An argument is missing, misspelled or the wrong type. Check the tool's input schema (tools/list, or `cua-driver describe <tool>`) and resend valid arguments."
+   }
+  ],
+  "structuredContent": {
+   "code": "invalid_arguments",
+   "detail": "missing field `x`",
+   "hint": "An argument is missing, misspelled or the wrong type. Check the tool's input schema (tools/list, or `cua-driver describe <tool>`) and resend valid arguments.",
+   "tool": "set_window_frame"
+  },
+  "isError": true
+ }
+}
