@@ -443,7 +443,7 @@ export function UsageView() {
   React.useEffect(() => {
     let cancelled = false;
     setResult(null);
-    const url = key === "limits" ? "/api/usage/limits" : `/api/usage?range=${key}`;
+    const url = key === "limits" ? (reload > 0 ? "/api/usage/limits?refresh=1" : "/api/usage/limits") : `/api/usage?range=${key}`;
     apiGet<Usage & Limits>(url).then((r) => {
       if (cancelled) return;
       if (!r.ok || !Array.isArray(r.data.providers)) {

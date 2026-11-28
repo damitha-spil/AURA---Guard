@@ -1,7 +1,7 @@
 // Usage records, costs, the usage report and limit data. No real model or network calls.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -14,6 +14,7 @@ import type { UsageRecord } from "../src/usage/record.ts";
 import { findPrice, loadPrices } from "../src/usage/prices.ts";
 import { usageReport } from "../src/usage/report.ts";
 import { limitsReport, parseDuration, saveLimits, windowsFromClaudeStream, windowsFromHeaders } from "../src/usage/limits.ts";
+import { parseClaudeReset, windowsFromAgyUsage, windowsFromClaudeUsage } from "../src/usage/cli-limits.ts";
 import { createGuardServer, COOKIE_NAME } from "../src/server/server.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -173,4 +174,55 @@ test("routes: usage needs the cookie, checks the range, and chat calls carry the
   } finally {
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
   }
+});
+
+const AGY_USAGE = JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [
+  { name: "Gemini Models", buckets: [
+    { window: "weekly", remaining_fraction: 0.3053, reset_time: "2999-01-02T00:00:00Z" },
+    { window: "5h", remaining_fraction: 0.9654, reset_time: "2999-01-01T00:00:00Z" }] },
+  { name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 0, reset_time: "2999-01-01T00:00:00Z" }] },
+] } } });
+
+test("agy /usage: one bar per group and window, short window first; a model answer is not usage", () => {
+  assert.deepEqual(windowsFromAgyUsage(AGY_USAGE)!.map((w) => [w.label, w.percentLeft, w.windowSeconds]), [
+    ["Gemini · 5-hour", 96.5, 18000], ["Gemini · Weekly", 30.5, 604800], ["Claude & GPT · 5-hour", 0, 18000]]);
+  assert.equal(windowsFromAgyUsage(JSON.stringify({ status: "SUCCESS", response: "It looks like you typed /usage" })), null);
+  assert.equal(windowsFromAgyUsage("not json"), null);
+});
+
+test("claude /usage text: percent left and reset times in the named zone", () => {
+  const now = new Date("2026-11-28T21:00:00Z");
+  const text = "You are using your subscription\n\nCurrent session: 65% used · resets Nov 29, 6:50am (Asia/Colombo)\nCurrent week (all models): 40% used · resets Nov 29, 5:30am (Asia/Colombo)\nCurrent week (Opus only): 5% used\n  79%  Start fresh";
+  assert.deepEqual(windowsFromClaudeUsage(text, now).map((w) => [w.label, w.percentLeft, w.resetsAt]), [
+    ["5-hour limit", 35, "2026-11-29T01:20:00.000Z"], ["Weekly limit", 60, "2026-11-29T00:00:00.000Z"], ["Weekly Opus limit", 95, null]]);
+  assert.equal(parseClaudeReset("2am (UTC)", now), "2026-11-29T02:00:00.000Z");
+  assert.equal(parseClaudeReset("Jan 2, 1pm (UTC)", new Date("2026-12-31T00:00:00Z")), "2027-01-02T13:00:00.000Z");
+  assert.equal(parseClaudeReset("soon", now), null);
+  assert.equal(parseClaudeReset("6am (Not/AZone)", now), null);
+});
+
+test("limits from the CLIs: stored when read, reason shown when not, nothing started unless asked", async () => {
+  const cfg = tmpCfg();
+  mkdirSync(cfg.dataDir, { recursive: true });
+  const fake = (name: string, output: string) => {
+    const file = join(cfg.root, name);
+    writeFileSync(file, `require("fs").appendFileSync(__filename + ".runs", "x"); console.log(${JSON.stringify(output)});`);
+    return { file, launcher: { command: process.execPath, prefixArgs: [file] } };
+  };
+  const agy = fake("fake-agy.cjs", AGY_USAGE);
+  // A model turn means the command was not understood: nothing is stored and it is not repeated.
+  const oldClaude = fake("fake-claude.cjs", JSON.stringify({ num_turns: 1, result: "Current session: 1% used" }));
+  const options = { env: {}, secretsFor: noSecrets, cliLaunchers: { "claude-cli": oldClaude.launcher, "antigravity-cli": agy.launcher } };
+  await limitsReport(cfg, options);
+  assert.equal(existsSync(agy.file + ".runs"), false, "probing is off by default");
+  const first = await limitsReport(cfg, { ...options, probeClis: true });
+  await limitsReport(cfg, { ...options, probeClis: true });
+  const of = (id: string) => first.providers.find((p) => p.id === id)!;
+  assert.equal(of("antigravity-cli").windows.length, 3);
+  assert.deepEqual(of("claude-cli").windows, []);
+  assert.match(of("claude-cli").note!, /did not answer \/usage/);
+  assert.equal(readFileSync(agy.file + ".runs", "utf8"), "x", "cached");
+  assert.equal(readFileSync(oldClaude.file + ".runs", "utf8"), "x");
+  await limitsReport(cfg, { ...options, probeClis: true, refresh: true });
+  assert.equal(readFileSync(agy.file + ".runs", "utf8"), "xx", "Refresh reads again");
 });

@@ -6,6 +6,15 @@
 
 ---
 
+## Plan limits from the CLIs, and sign-in fixes, 2026-11-29 (Claude)
+
+- From a second AI session the owner ran: `agy acp --login` is the Antigravity sign-in; `claude auth status` is used for sign-in state.
+- New `engine/src/usage/cli-limits.ts`: reads limits with `claude -p /usage` and `agy -p /usage` (no model turn, no tokens, no credential files or private endpoints). This replaces that session's refresh probe, which sent a real model prompt, and corrects its claim that Antigravity reports no limits. Cached 60 s; Refresh reads again; a CLI that sends /usage to the model is not asked again until Refresh.
+- **Checks:** a real read on this PC returned 2 Claude and 4 Antigravity windows (about 9 s). Test results are in the commit.
+- **Not verified:** the Usage screen in the running app (restart REO first); other CLI versions or plans. Claude's /usage output is text and may change in a later version.
+
+---
+
 ## Checks fixed before first push, 2026-11-29 (Claude, main session)
 
 - Updated stale tests: the security agent is now "Cyber Security Agent"; the blocked-secret test now runs in agent and non-agent mode and checks the saved chat. Reworded a comment in `safe-text.tsx` that tripped `web-safety`. The fake AWS-style key in `full-qa-readonly.test.ts` is built at run time. Fixed two test type errors. CUA skills no longer say to run `cua-driver serve`.
