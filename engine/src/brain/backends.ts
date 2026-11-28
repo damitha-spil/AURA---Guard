@@ -473,7 +473,7 @@ export function claudeCliBackend(o: BackendOptions = {}): Backend {
  */
 export function agyArgs(model: string, prompt: string): string[] {
   return [
-    "--output-format", "text",
+    "--output-format", "json", // text output has no token counts
     "--disable-slash-commands",
     "--model", model,
     "-p", prompt.slice(0, 24_000),
@@ -521,6 +521,21 @@ export async function discoverAgyModels(
   }
 }
 
+/** `agy --output-format json`. Output that is not that JSON is kept as the reply, with usage marked unknown. */
+export function parseAgyReply(stdout: string): CompleteResult {
+  const raw = stdout.trim();
+  let v: any = null;
+  try { v = JSON.parse(raw); } catch { /* plain text */ }
+  const isJson = v !== null && typeof v === "object" && typeof v.response === "string";
+  if (isJson && typeof v.status === "string" && v.status !== "SUCCESS") throw new CliError(`Antigravity CLI failed: ${String(v.response || v.status).slice(0, 300)}`);
+  const text = isJson ? String(v.response).trim() : raw;
+  if (!text) throw new CliError("Antigravity CLI returned an empty response.");
+  const u = isJson ? v.usage : null;
+  if (typeof u?.input_tokens !== "number" || typeof u?.output_tokens !== "number") return { text, usage: { input_tokens: 0, output_tokens: 0, reported: false } };
+  // output_tokens already includes thinking tokens: total_tokens is input plus output.
+  return { text, usage: { input_tokens: u.input_tokens, output_tokens: u.output_tokens, ...(typeof u.cache_read_tokens === "number" ? { cache_read_input_tokens: u.cache_read_tokens } : {}) } };
+}
+
 export function antigravityCliBackend(o: BackendOptions = {}): Backend {
   const env = o.env ?? process.env;
   const model = (o.model ?? "").trim() || DEFAULT_ANTIGRAVITY_CLI_MODEL;
@@ -555,10 +570,7 @@ export function antigravityCliBackend(o: BackendOptions = {}): Backend {
       if (r.code !== 0) {
         throw new CliError(`Antigravity CLI failed: ${(r.stderr || r.stdout || `exit status ${r.code}`).trim().slice(0, 300)}`);
       }
-      const reply = r.stdout.trim();
-      if (!reply) throw new CliError("Antigravity CLI returned an empty response.");
-      // Text output carries no token counts.
-      return { text: reply, usage: { input_tokens: 0, output_tokens: 0, reported: false } };
+      return parseAgyReply(r.stdout);
     },
   };
 }

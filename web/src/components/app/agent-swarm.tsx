@@ -141,7 +141,7 @@ export function AgentSwarm({
             </Badge>
             {mission.verdict && (
               <Badge variant={mission.verdict === "BLOCK_RELEASE" ? "destructive" : mission.verdict === "PASS" ? "default" : "secondary"}>
-                {mission.verdict}
+                {mission.verdict === "PASS" ? "No defects filed" : mission.verdict}
               </Badge>
             )}
           </div>

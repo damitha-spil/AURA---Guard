@@ -458,6 +458,19 @@ export function UsageView() {
     };
   }, [key, reload]);
 
+  // The plans' own numbers include use outside REO, so they are shown beside REO's counts.
+  const [plans, setPlans] = React.useState<Limits | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    apiGet<Limits>(reload > 0 ? "/api/usage/limits?refresh=1" : "/api/usage/limits").then((r) => {
+      if (!cancelled && r.ok && Array.isArray(r.data.providers)) setPlans(r.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
+  const withPlanData = plans && { ...plans, providers: plans.providers.filter((p) => p.windows.length > 0 && (selected === ALL || p.id === selected)) };
+
   // A result for another range or tab must not be shown under the new heading.
   const current = result?.key === key ? result : null;
 
@@ -489,6 +502,18 @@ export function UsageView() {
           </Button>
         </div>
       </div>
+
+      {tab !== "limits" && (
+        <section className="grid gap-3">
+          <h2 className="text-sm font-semibold">Subscription usage, as each provider reports it</h2>
+          {!plans && <Skeleton className="h-24 w-full" />}
+          {withPlanData && withPlanData.providers.length > 0 && <LimitCards limits={withPlanData} selected={selected} />}
+          {withPlanData && withPlanData.providers.length === 0 && (
+            <p className="text-muted-foreground rounded-2xl border p-4 text-sm">No plan reported its limits. Open Limits to see why.</p>
+          )}
+          <h2 className="mt-3 text-sm font-semibold">Calls made through REO</h2>
+        </section>
+      )}
 
       {!current && <Skeleton className="h-64 w-full" />}
       {current?.error && <EmptyState icon={Gauge} title="Could not load usage" description={current.error} />}
