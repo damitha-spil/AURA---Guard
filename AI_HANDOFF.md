@@ -6,6 +6,20 @@
 
 ---
 
+## Target App MCP & Selenium QA + Generative UI Workspace (2026-11-29)
+
+- **What changed:**
+  - `engine/src/qa/app-mcp-qa.ts`: Added Target App MCP & Selenium-style QA runner (`listAppQaSuites`, `upsertAppQaSuite`, `deleteAppQaSuite`, `runAppMcpQaSuite`, `autonomousAppMcpExplore`), mapping abstract human actions (`snapshot`, `navigate`, `click`, `type`, `press`, `assert_text`, `assert_visible`, `screenshot`, `wait`, `mcp_call`) to any connected Target App MCP server's tools, resolving selector aliases (`data-testid`, `aria-label`), and auto-logging failed assertions into `upsertDefect`.
+  - `engine/src/tools/registry.ts`, `engine/src/tools/execute.ts`, `engine/src/mcp/server.ts`, `plugin/aura-guard/skills/qa-app-mcp-selenium/SKILL.md`: Added `qa_app_mcp_run_suite` and `qa_app_mcp_autonomous_explore` (`51` tools on `dev`/`qa` MCP scopes; `support` stays `2`) and documented the Target App MCP UI contract for upcoming `origin/feature/selenium-automate` instrumentation.
+  - `engine/src/server/server.ts`: Added `/api/qa/app-mcp/suites`, `/api/qa/app-mcp/suites/:id`, `/api/qa/app-mcp/connect`, `/api/qa/app-mcp/run` (NDJSON progress stream), and `/api/qa/app-mcp/autonomous`.
+  - `web/src/views/QaLabView.tsx`: Reorganized QA Lab into a 2-pane Studio with a **Target App MCP & Selenium** section (quick-connect MCP endpoint, discovered tools, Autonomous Human QA runner, interactive Selenium-style step & selector builder, and live step execution trace).
+  - `web/src/components/app/execution-chain.tsx`, `web/src/lib/safe-text.ts`, `web/src/components/app/safe-text.tsx`, `web/src/views/WorkspaceView.tsx`, `web/src/components/app/reo-bot-3d.tsx`, `engine/src/chat/prompt.ts`, `engine/src/chat/agent-loop.ts`: Added minimalist `ExecutionChain` timeline, wired `<SafeText>` Generative UI rendering (`metrics`, `callout`, `quote`, `hr`, `table`, `diagram`, `checklist`, `keyvalue`, `status`, `progress`), kept the peeking 3D bot calmly seated (no flying when thinking, watches typing via `gazeX`), and removed glossy visor glare.
+  - `engine/test/app-mcp-qa.test.ts` & `engine/test/mcp.test.ts`: Added mocked Target App MCP suite, defect auto-filing, and autonomous exploration tests; updated MCP `dev`/`qa` tool count assertion to `51`.
+- **Checks:** `npx.cmd tsc -p engine --noEmit` (exit 0), `node --experimental-strip-types --test engine/test/app-mcp-qa.test.ts engine/test/mcp.test.ts engine/test/connectors.test.ts` (`7/7` passed), `npm.cmd run web:build` (`tsc -b && vite build`, 2602 modules, exit 0), `git diff --check` (exit 0).
+- **Next:** Ready to move to `SPIL AURA` branch `origin/feature/selenium-automate` to add its dev-only localhost MCP port + `ui_snapshot`/`ui_click`/`ui_type`/`ui_assert_text`/`ui_screenshot` tools and `data-testid` / Selenium test suites.
+
+---
+
 ## Community AI Knowledge & Model Providers Ecosystem (2026-11-28)
 
 - **What changed:**
