@@ -21,7 +21,7 @@ import type { BrainRouteOptions } from "./brain.ts";
 import { HttpError, readJson, sendJson } from "./http.ts";
 
 const SIGNIN_ARGS: Record<string, readonly string[]> = {
-  "antigravity-cli": ["auth", "login"],
+  "antigravity-cli": ["acp", "--login"],
   "claude-cli": ["auth", "login"],
   "opencode-cli": ["auth", "login"],
 };

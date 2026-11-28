@@ -380,6 +380,28 @@ export function anthropicApiBackend(o: BackendOptions = {}): Backend {
   };
 }
 
+export interface ClaudeAuthInfo {
+  loggedIn: boolean;
+  plan?: string;
+}
+
+/** Queries `claude auth status` (JSON). Returns null when the CLI does not support it or fails. */
+export async function checkClaudeAuth(
+  launcher: Launcher,
+  env: Record<string, string | undefined>,
+): Promise<ClaudeAuthInfo | null> {
+  try {
+    const r = await runProgram({ launcher, args: ["auth", "status"], stdin: "", timeoutMs: VERSION_TIMEOUT_MS, env });
+    if (r.code !== 0) return null;
+    const j = JSON.parse(r.stdout.trim()) as { loggedIn?: unknown; planTier?: unknown; subscriptionType?: unknown };
+    if (typeof j?.loggedIn !== "boolean") return null;
+    const plan = typeof j.planTier === "string" ? j.planTier : typeof j.subscriptionType === "string" ? j.subscriptionType : undefined;
+    return { loggedIn: j.loggedIn, ...(plan ? { plan } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function claudeCliBackend(o: BackendOptions = {}): Backend {
   const env = o.env ?? process.env;
   const model = cleanClaudeModel(o.model);
@@ -404,6 +426,13 @@ export function claudeCliBackend(o: BackendOptions = {}): Backend {
         const r = await runProgram({ launcher: l, args: ["--version"], stdin: "", timeoutMs: VERSION_TIMEOUT_MS, env: childEnv() });
         const v = r.stdout.trim().split("\n")[0] ?? "";
         if (r.code !== 0) return { ok: false, detail: `found at ${basename(l.command)} but --version failed` };
+        const auth = await checkClaudeAuth(l, childEnv());
+        if (auth && !auth.loggedIn) {
+          return { ok: false, detail: "Claude Code is not signed in. Click Continue with Claude or run `claude auth login`." };
+        }
+        if (auth?.loggedIn) {
+          return { ok: true, detail: `${v || "Claude Code"} (signed in${auth.plan ? ` · ${auth.plan}` : ""}; model ${model})` };
+        }
         // Login is the CLI's own business and is not read here; `brain test` proves it.
         return { ok: true, detail: `${v || "Claude Code"} (model ${model}; login not checked, run brain test)` };
       } catch (e) {

@@ -406,7 +406,10 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       if (!(RANGES as readonly string[]).includes(range)) throw new HttpError(400, `Use range: ${RANGES.join(", ")}.`);
       return json(res, 200, usageReport(readUsage(dcfg.dataDir), range as Range, loadPrices(dcfg.root)));
     }
-    if (path === "/api/usage/limits" && method === "GET") return json(res, 200, await limitsReport(dcfg, deps.limits));
+    if (path === "/api/usage/limits" && method === "GET") {
+      const refresh = new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1";
+      return json(res, 200, await limitsReport(dcfg, { ...(deps.limits ?? { probeClis: true }), ...(refresh ? { refresh: true } : {}) }));
+    }
     if (path === "/api/status" && method === "GET") {
       const index = await withIndex((db) => {
         const rows = db.prepare("SELECT kind, COUNT(*) AS n FROM docs GROUP BY kind").all() as { kind: string; n: number }[];

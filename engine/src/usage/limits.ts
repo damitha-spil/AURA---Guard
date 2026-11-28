@@ -1,5 +1,6 @@
 // Plan and rate limits, only from what a provider itself returns to Guard: rate-limit headers on
-// Guard's own API calls, the Claude CLI's rate_limit_event, and OpenRouter's key endpoint.
+// Guard's own API calls, the Claude and Antigravity CLIs' own /usage command (and Claude's
+// rate_limit_event on calls), and OpenRouter's key endpoint.
 // No other app's credential files and no private endpoints. Nothing is estimated.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,6 +10,9 @@ import type { SecretBackend } from "../brain/keystore.ts";
 import { OPENAI_COMPAT } from "../brain/providers.ts";
 import { loadSettings, machineDataDir } from "../brain/settings.ts";
 import type { GuardConfig } from "../types.ts";
+import type { Launcher } from "../brain/backends.ts";
+import { readCliLimits } from "./cli-limits.ts";
+import type { CliLimitsId } from "./cli-limits.ts";
 import { providerLabel } from "./report.ts";
 import { readUsage } from "./record.ts";
 
@@ -106,6 +110,29 @@ export interface LimitsOptions {
   fetch?: typeof fetch;
   secretsFor?: (providerId: string) => SecretBackend;
   now?: () => Date;
+  /** Ask the signed-in CLIs for their limits. Off unless set, so tests never start a real program. */
+  probeClis?: boolean;
+  /** Skip the short cache. */
+  refresh?: boolean;
+  cliLaunchers?: Partial<Record<CliLimitsId, Launcher | null>>;
+}
+
+/** /usage costs no tokens, but each read starts a program, so opening the page again within this time reuses the last one. */
+export const CLI_LIMITS_CACHE_MS = 60_000;
+const cliReads = new Map<string, { at: number; problem: string | null; unsupported: boolean }>();
+
+/** Asks one CLI for its limits and stores them. Returns why it could not, or null. */
+async function refreshCli(cfg: GuardConfig, id: CliLimitsId, o: LimitsOptions, env: Record<string, string | undefined>, now: Date): Promise<string | null> {
+  const key = `${cfg.dataDir}|${id}`;
+  const last = cliReads.get(key);
+  // A CLI that sent /usage to the model is not asked again unless the owner presses Refresh.
+  if (!o.refresh && last && (last.unsupported || now.getTime() - last.at < CLI_LIMITS_CACHE_MS)) return last.problem;
+  const launcher = o.cliLaunchers?.[id];
+  const r = await readCliLimits(id, { env, now, ...(launcher !== undefined ? { launcher } : {}) });
+  const problem = "problem" in r ? r.problem : null;
+  if ("windows" in r) saveLimits(cfg.dataDir, id, r.windows, now);
+  cliReads.set(key, { at: now.getTime(), problem, unsupported: "unsupported" in r && r.unsupported === true });
+  return problem;
 }
 
 async function openRouterWindow(key: string, doFetch: typeof fetch): Promise<{ windows: StoredWindow[]; note: string | null }> {
@@ -124,14 +151,20 @@ async function openRouterWindow(key: string, doFetch: typeof fetch): Promise<{ w
 }
 
 const NO_DATA: Record<string, string> = {
-  "claude-cli": "No limit data yet. Claude Code reports it while answering, so ask one question with the Claude plan.",
-  "antigravity-cli": "The Antigravity CLI has no command or output that reports plan limits to REO.",
+  "claude-cli": "No limit data yet. Sign in to Claude Code, then press Refresh.",
+  "antigravity-cli": "No limit data yet. Sign in to the Antigravity CLI, then press Refresh.",
   "opencode-cli": "OpenCode does not report the limits of the plans it signs in to.",
 };
 
 export async function limitsReport(cfg: GuardConfig, o: LimitsOptions = {}) {
   const now = o.now?.() ?? new Date();
   const env = o.env ?? process.env;
+  const settings = loadSettings(cfg.dataDir).settings;
+  const problems: Partial<Record<string, string | null>> = {};
+  if (o.probeClis) {
+    const ids = (["claude-cli", "antigravity-cli"] as const).filter((id) => settings.providers?.[id]?.enabled !== false);
+    await Promise.all(ids.map(async (id) => { problems[id] = await refreshCli(cfg, id, o, env, now); }));
+  }
   const stored = readStored(cfg.dataDir);
   const used = new Set(readUsage(cfg.dataDir).map((r) => r.backend));
   const withKey = new Set<string>();
@@ -155,9 +188,12 @@ export async function limitsReport(cfg: GuardConfig, o: LimitsOptions = {}) {
     const s = stored[id];
     // A window whose reset time has passed no longer says anything.
     const live = (s?.windows ?? []).filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > now.getTime());
-    let note: string | null = s && live.length ? `Last reported ${s.capturedAt} during a REO call.`
+    let note: string | null = s && live.length ? `Last reported ${s.capturedAt}.`
       : s ? `The last report (${s.capturedAt}) is out of date: its limit windows have reset.`
       : NO_DATA[id] ?? "No limit data yet. It appears if the provider sends rate-limit headers on a REO call.";
+    // A failed read is shown, with the older numbers kept while they still apply.
+    const problem = problems[id];
+    if (problem) note = live.length ? `${problem} ${note}` : problem;
     let extra: StoredWindow[] = [];
     if (id === "openrouter-api" && openRouterKey && loadSettings(cfg.dataDir).settings.providers?.[id]?.enabled !== false) {
       const r = await openRouterWindow(openRouterKey, o.fetch ?? fetch);
