@@ -33,5 +33,6 @@ Central directory of architecture, design, planning, and technical reference doc
 
 | Document | Topic |
 |---|---|
+| [plans/code-quality.md](plans/code-quality.md) | Code quality plan: measurements, history, gate |
 | [adr/001-foundations.md](adr/001-foundations.md) | Foundational architectural decisions (Node TypeScript, SQLite, Obsidian Vault, masking) |
 | [plans/qa-qe-phases.md](plans/qa-qe-phases.md) | Phased QA & QE engineering capabilities roadmap |

@@ -6,6 +6,57 @@
 
 ---
 
+## Claude-style dark charcoal surface palette, 2026-11-30 (Antigravity)
+
+- **What:** Updated `.dark` neutral surface tokens in `web/src/index.css` to match Claude's dark mode charcoal palette (`--background: #191919`, `--card`/`--popover`/`--sidebar: #1f1f1f`, `--muted: #242424`, `--secondary: #262626`, `--accent`/`--sidebar-accent: #2a2a2a`), leaving all accent colors, theme presets, light mode, and layout untouched.
+- **Checks:** `npm run web:build` (`tsc -b && vite build`): exit 0 (5.96s).
+- **Not verified:** Live WebView2 visual check after reloading SPIL REO.
+- **Next:** Reload or restart SPIL REO to see the updated dark mode surfaces.
+
+---
+
+## Controlled Recursive Self-Improvement (RSI R1–R5), 2026-11-30 (Antigravity + Pro Subagents)
+
+- **What:** Implemented the complete controlled RSI loop (R1–R5) strictly limited to **L1 (Knowledge: rules/notes/false-positive patterns)** and **L2 (Behaviour: prompts/skills/routing)** with human approval required for every promotion and rollback, and hard-blocked immutable safety boundaries (`NEVER_MUTATE_PREFIXES`: `mask/`, `safety/`, `keystore.ts`, `safe-git.ts`, `engine/src/rsi/`, `data/rsi/benchmark-holdout.json`):
+  - **R1 Outcomes (`engine/src/rsi/outcomes.ts`)**: Records `accepted`, `rejected`, `false_positive`, `missed_bug`, and `reverted` outcomes linked to `versionId`, computes precision/FP rates, and clusters repeated failure patterns. Wired 1-click **Useful** / **False alarm** feedback buttons onto every finding card in `CodeReviewView.tsx`.
+  - **R2 Benchmark (`engine/src/rsi/benchmark.ts`)**: Manages labeled `dev` cases and a **sealed `holdout` split** (`benchmark-holdout.json` — raw holdout snippets never exposed to AI proposers), with deterministic scoring (`scoreCasesDeterministic`).
+  - **R3 Versions & 2-Stage Experiment Runner (`engine/src/rsi/experiments.ts`)**: SHA-256 content-hashed `RsiVersion` snapshots and a 2-stage `dev -> holdout` multi-run evaluator (`runRsiExperiment`, `evaluatePromotionRules`) enforcing fixed deterministic promotion rules (no AI judge alone).
+  - **R4 Diagnosis, Proposals & Memory (`engine/src/rsi/proposals.ts`)**: Clusters repeated failures, proposes ONE focused L1/L2 change with line-by-line diff preview, writes approved artifacts strictly under `<dataDir>/rsi/active/`, and remembers what worked vs. what failed/rolled back so rejected ideas aren't retried.
+  - **R5 Drift Watch & Rollback (`engine/src/rsi/drift.ts`)**: Detects post-promotion FP-rate regressions (`+10pp` over `>= 5` outcomes) and supports 1-click rollback to `parentVersionId`.
+  - **HTTP API & Studio UI (`engine/src/server/rsi-routes.ts`, `web/src/views/ImprovementsView.tsx`, `web/src/App.tsx`)**: Mounted `/api/rsi/*` behind `server.ts` cookie/Host/Origin checks and added **Improvements** to `SIDEBAR_NAV` with 4 tabs (Proposals & Loop, Outcomes, Benchmark & Experiments, Drift & Memory).
+- **Files:** `engine/src/rsi/{types,outcomes,benchmark,experiments,proposals,drift}.ts`, `engine/src/server/rsi-routes.ts`, `engine/src/server/server.ts`, `engine/test/rsi.test.ts`, `web/src/views/ImprovementsView.tsx`, `web/src/views/CodeReviewView.tsx`, `web/src/App.tsx`.
+- **Checks:**
+  - `node --experimental-strip-types --test engine/test/rsi.test.ts`: 3/3 passed (immutable path guards, full R1–R5 loop including sealed holdout & drift rollback, and authenticated `/api/rsi/*` HTTP routes).
+  - `node --experimental-strip-types --test engine/test/web-safety.test.ts`: 4/4 passed.
+  - `npm run web:build` (`tsc -b && vite build`): exit 0 (`ImprovementsView` chunk built cleanly).
+- **Not verified:** Live WebView2 UI interaction on the new **Improvements** page.
+- **Next:** Reload/restart SPIL REO, mark findings **Useful** or **False alarm** in **Code Review**, and open **Improvements** in the sidebar to run diagnoses, benchmarks, experiments, and approvals.
+
+---
+
+## Code quality: plan and agents started, 2026-11-29 (Claude, main session)
+
+- **What:** Plan in docs/plans/code-quality.md. Phase 1 coding in progress by Haiku agents (medium effort). Found: the mutation score runs no mutants; OSV severities are hard-coded; missing repos pass.
+- **Checks:** code reading only. **Commit:** not committed.
+- **Added:** the owner's harness brainstorm is merged into the plan; phases 1D (profile) and 1E (findings) started.
+- **Decided (owner):** one Code Quality entry with sub-pages (Overview, Code Review, Refactor, and others in the plan). Code Review moves inside it. Not built yet.
+- **1E:** first version of engine/src/quality/findings.ts delivered; sent back for three false-result cases. Not used by anything yet.
+- **1B:** delivered; one test fails (gitleaks, waves-all Category 3). 1F in progress: callers that default to PASS, safe git, gitleaks gap. Owner decision open: semgrep and osv-scanner use the network.
+- **1C:** supply-chain.ts and coverage.ts delivered; tests rerun by the main session, exit 0. SBOM not checked with a schema validator. Engine tsc fails for now on metrics.ts (1A, in progress).
+- **1A:** metrics.ts delivered, 20 tests pass, but wrong on real code (functions with destructured parameters); sent back. Engine tsc now exit 0.
+- **1D:** profile.ts delivered, 22 tests pass; sent back for Java support and for empty results that read as measured.
+- **1E, second version:** 83 tests pass; a probe found cross-repo and conflicting-run false fixes and split duplicates. Sent back.
+- **2026-11-30:** agents stopped at the usage limit and were resumed on the owner's request. Both tsc exit 0 on the unfinished work.
+- **1D, second version:** 31 tests pass; right on real repos except that shapes-service's Spring Boot test starter (108 test files) was missed. Sent back for that.
+- **1E accepted** (98 tests and ten probes, rerun). **1F:** 63 of 63 affected and caller tests pass, test tsc exit 0 (rerun); last step in progress: osv-scanner --all-packages. **2A started** (snapshot, gate, routes, review verdict).
+- **1D accepted:** 40 tests pass and real repos rerun.
+- **1B and 1F accepted:** 62 of 62 tests pass with the external scanners off PATH. Real osv-scanner run not verified. Tests use whatever scanner is on PATH, so they can reach the network; make them hermetic in phase 3. cli-runner reports a killed scanner as exit 1 (agent's finding).
+- **1A accepted, phase 1 complete:** TS/TSX matches the TypeScript parser on over 99.5% of functions in REO and Aura; Rust and C# unverified. Open question to the owner: add self-improvement steps R1 to R5 to the plan?
+- **2A first version:** 278 tests pass, but probes proved false pass, false fixed and lost status. Sent back (16 items, see the 2026-11-30 ai-log). Do not use its results yet.
+- **Next:** 2A, then the Code Quality screen. Earlier note: phase 1, then snapshot, gate and screen, then checks.
+
+---
+
 ## Code Review Studio: Whole-Branch AI Review, CodeRabbit & Provider Auth Hub, 2026-11-29 (Antigravity)
 
 - **What:** Added a dedicated **Code Review** section (`SIDEBAR_NAV` item `"code-review"` + `Code Review Branch` shortcut in `ReposView`) that reads any repo's current branch, working changes (`WORKTREE`), or any selected local/remote branch read-only via Git objects (`safeGit` `ls-tree`, `show`, `diff`) without switching checkout. Supports 3 modes (`whole-branch`, `branch-diff`, `focused-folder`), multi-pass AI codebase review using any plugged-in REO AI API key or subscription CLI (`createBrain` with `QSB_BRAIN`/`opts.model`, full `maskAll` + `auditOutgoing` + `unmask`), offline local suite (`reo-tier0-suite`: Tier-0 + AST + Architecture Boundaries + Dead Code + Dependency CVEs + OWASP SAST), and external providers (`CodeRabbit` CLI + REST API v1, `Semgrep`, `Snyk`, `SonarCloud`, `Codacy`, `DeepSource`, `Greptile`, `GitHub & Copilot CLI`). Added official real sign-in/sign-up flows (CLI OAuth browser logins `coderabbit auth login`, `snyk auth`, `semgrep login`, `gh auth login --web` / `copilot login`, plus strictly server-side allowlisted `OFFICIAL_REVIEW_AUTH_URLS` for sign-in, sign-up, and API key portals), OS DPAPI/Keychain encrypted key storage (`rev-<id>`), `confirmGate` protection before external cloud execution, saved review history (`data/code-reviews/`), read-only branch code viewer, 1-click defect filing, and `PDF`/`Word`/`Excel`/`CSV` export (`kind: "code-review"`).

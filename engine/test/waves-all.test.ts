@@ -170,17 +170,25 @@ test("Category 2: Tier 0 AST grep, dead code, arch boundaries cycles, and mutati
     const ast = await reviewAstGrep(cfg, { targetDir: repoDir });
     assert.ok(ast.findings.some((f) => f.ruleId === "no-eval-or-new-function"));
     assert.ok(ast.findings.some((f) => f.ruleId === "button-explicit-type"));
+    assert.equal(ast.status, "measured");
 
     const dead = await qeDeadCodeScan(cfg, { targetDir: repoDir });
     assert.ok(dead.unusedDependencies.includes("unused-leftover-pkg"));
     assert.ok(dead.unusedExports.some((e) => e.symbol === "neverUsedExport"));
+    assert.equal(dead.engine, "builtin-graph");
+    assert.equal(dead.status, "measured");
 
     const bounds = await qeArchBoundaries(cfg, { targetDir: repoDir });
     assert.equal(bounds.ok, false);
+    assert.equal(bounds.status, "measured");
     assert.ok(bounds.circularDependencies.length >= 1);
 
+    // No mutants are run: the score is null and the assertion count is only an estimate.
     const mut = await qeMutationScore(cfg, { targetDir: repoDir, files: ["src/a.ts"] });
     assert.ok(mut.totalMutantSites >= 1);
+    assert.equal(mut.mutationScorePct, null);
+    assert.equal(mut.status, "estimate");
+    assert.equal(typeof mut.assertionEstimatePct, "number");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -209,6 +217,7 @@ test("Category 3: DevSecOps Semgrep SARIF ingestion, Gitleaks secret redaction, 
     const sarifRes = await secSemgrepScan(cfg, { sarifJson: sarif, targetDir: repoDir, recordDefects: true });
     assert.equal(sarifRes.totalFindings, 1);
     assert.equal(sarifRes.defectsIngested, 1);
+    assert.equal(sarifRes.status, "measured");
 
     // 2. Git commit secret history scan + strict redaction
     const rawSecret = "sk-ant-api03-Qx9mK2pL8vW4zR7nT5yB";
@@ -231,6 +240,11 @@ test("Category 3: DevSecOps Semgrep SARIF ingestion, Gitleaks secret redaction, 
     const cveRes = await secDependencyCves(cfg, { targetDir: repoDir, recordDefects: true });
     assert.equal(cveRes.releaseGate, "BLOCK_RELEASE");
     assert.ok(cveRes.highCount >= 1);
+    if (cveRes.engine === "builtin-sca") {
+      // Only the built-in list ran: that is a partial check, and its fixed version is the known one.
+      assert.equal(cveRes.status, "partial");
+      assert.equal(cveRes.vulnerabilities[0]?.fixedIn, "4.17.21");
+    }
 
     // 4. Nuclei localhost-only guard + detection
     await assert.rejects(() => secNucleiLocal(cfg, { baseUrl: "https://evil.example.com" }), /Blocked sec_nuclei_local/);
@@ -243,6 +257,7 @@ test("Category 3: DevSecOps Semgrep SARIF ingestion, Gitleaks secret redaction, 
       },
     });
     assert.ok(nuc.findings.some((f) => f.templateId === "exposed-dotenv-file"));
+    assert.equal(nuc.status, "measured");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

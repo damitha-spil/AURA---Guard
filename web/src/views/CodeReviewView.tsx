@@ -137,8 +137,9 @@ interface ReviewReport {
   mode: ReviewMode;
   depth: ReviewDepth;
   scopePath?: string;
-  healthScore: number;
-  verdict: "SHIP" | "WARN" | "BLOCK";
+  /** Null when no check measured anything: shown as Not measured, never as a score. */
+  healthScore: number | null;
+  verdict: "SHIP" | "WARN" | "BLOCK" | "INCOMPLETE";
   summary: string;
   architectureNotes: string[];
   filesOnBranch: number;
@@ -158,8 +159,9 @@ interface ReviewRunSummary {
   repoId: string;
   branch: string;
   mode: ReviewMode;
-  healthScore: number;
-  verdict: "SHIP" | "WARN" | "BLOCK";
+  /** Null when no check measured anything: shown as Not measured, never as a score. */
+  healthScore: number | null;
+  verdict: "SHIP" | "WARN" | "BLOCK" | "INCOMPLETE";
   findingsCount: number;
   criticalCount: number;
   highCount: number;
@@ -183,6 +185,7 @@ function severityVariant(s: ReviewSeverity): "destructive" | "secondary" | "outl
 function verdictBadge(v: ReviewReport["verdict"]) {
   if (v === "BLOCK") return <Badge variant="destructive">BLOCK RELEASE</Badge>;
   if (v === "WARN") return <Badge variant="secondary">REVIEW WARNINGS</Badge>;
+  if (v === "INCOMPLETE") return <Badge variant="outline" className="border-amber-500/50 text-amber-600 dark:text-amber-400">INCOMPLETE</Badge>;
   return <Badge variant="outline" className="border-emerald-500/40 text-emerald-600 dark:text-emerald-400">SHIP READY</Badge>;
 }
 
@@ -1030,7 +1033,7 @@ export function CodeReviewView({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="grid gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-2xl font-bold tabular-nums">{report.healthScore}/100</span>
+                        <span className="text-2xl font-bold tabular-nums">{report.healthScore === null ? "Not measured" : `${report.healthScore}/100`}</span>
                         {verdictBadge(report.verdict)}
                         <Badge variant="outline" className="font-mono text-xs">
                           {report.repoId}@{report.branch}
@@ -1206,7 +1209,59 @@ export function CodeReviewView({
                             ) : (
                               <span />
                             )}
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={async () => {
+                                  const r = await apiPost("/api/rsi/outcomes", {
+                                    kind: "accepted",
+                                    repoId: report.repoId,
+                                    branch: report.branch,
+                                    sourceEngine: f.sourceEngine,
+                                    ruleId: f.ruleId || f.category,
+                                    category: f.category,
+                                    file: f.file,
+                                    line: f.line,
+                                    title: f.title,
+                                    detail: f.message,
+                                    reason: "Marked useful in Code Review",
+                                  });
+                                  if (r.ok) toast.success("Recorded as useful (RSI R1).");
+                                  else toast.error(r.error || "Could not record outcome.");
+                                }}
+                              >
+                                <Check className="size-3" />
+                                Useful
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={async () => {
+                                  const r = await apiPost("/api/rsi/outcomes", {
+                                    kind: "false_positive",
+                                    repoId: report.repoId,
+                                    branch: report.branch,
+                                    sourceEngine: f.sourceEngine,
+                                    ruleId: f.ruleId || f.category,
+                                    category: f.category,
+                                    file: f.file,
+                                    line: f.line,
+                                    title: f.title,
+                                    detail: f.message,
+                                    reason: "Marked false alarm in Code Review",
+                                  });
+                                  if (r.ok) toast.success("Recorded as false alarm (RSI R1).");
+                                  else toast.error(r.error || "Could not record outcome.");
+                                }}
+                              >
+                                <X className="size-3" />
+                                False alarm
+                              </Button>
                               <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void fileDefect(f)}>
                                 <Bug className="size-3" />
                                 File defect
@@ -1339,13 +1394,13 @@ export function CodeReviewView({
                     onClick={() => void openRun(r.runId)}
                     className="hover:bg-muted focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1.5 text-left outline-none focus-visible:ring-[3px]"
                   >
-                    <ShieldCheck className={cn("size-5 shrink-0", r.verdict === "BLOCK" ? "text-destructive" : r.verdict === "WARN" ? "text-amber-500" : "text-emerald-500")} />
+                    <ShieldCheck className={cn("size-5 shrink-0", r.verdict === "BLOCK" ? "text-destructive" : r.verdict === "WARN" || r.verdict === "INCOMPLETE" ? "text-amber-500" : "text-emerald-500")} />
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-2 font-medium">
                         <span className="truncate">{r.repoId}@{r.branch}</span>
                         <Badge variant="outline" className="text-[10px]">{r.mode}</Badge>
                         <Badge variant={r.verdict === "BLOCK" ? "destructive" : "secondary"} className="text-[10px]">
-                          {r.healthScore}/100 · {r.verdict}
+                          {r.healthScore === null ? "Not measured" : `${r.healthScore}/100`} · {r.verdict}
                         </Badge>
                       </span>
                       <span className="text-muted-foreground block text-xs">

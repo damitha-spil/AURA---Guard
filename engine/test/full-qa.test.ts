@@ -12,7 +12,7 @@ import { listDefects } from "../src/defects/store.ts";
 import { upsertExternalMcpServer } from "../src/plugins/mcp-hub.ts";
 import type { McpConnectFn } from "../src/plugins/mcp-hub.ts";
 import { runAppMcpQaSuite } from "../src/qa/app-mcp-qa.ts";
-import { FullQaBusy, runFullAppQa } from "../src/qa/full-qa.ts";
+import { FullQaBusy, runFullAppQa, securityLayerResult } from "../src/qa/full-qa.ts";
 import type { FullQaDeps } from "../src/qa/full-qa.ts";
 import { findEdgeDriver, mulberry32, shrinkSequence } from "../src/qa/full-qa-layers.ts";
 import { compactFullQa, fullQaRunDir, getFullQaRun, isFullQaRunId, listFullQaRuns } from "../src/qa/full-qa-store.ts";
@@ -156,6 +156,32 @@ test("a full run clicks everything in risk order, uses refs, never types passwor
   } finally {
     rmSync(cfg.root, { recursive: true, force: true });
   }
+});
+
+test("security layer: a check that was not measured or only partly measured is never a pass", () => {
+  const measured = { name: "Dead code", status: "measured" as const, bad: [], note: "", unknownCount: 0 };
+  const clean = securityLayerResult([measured]);
+  assert.equal(clean.status, "passed");
+
+  const partial = securityLayerResult([measured, { name: "Static analysis", status: "partial", bad: [], note: "Stopped at the cap.", unknownCount: 0 }]);
+  assert.equal(partial.status, "skipped");
+  assert.equal(partial.passed, 1);
+  assert.equal(partial.skipped, 1);
+  assert.match(partial.reason!, /Static analysis: partial/);
+
+  const notMeasured = securityLayerResult([{ name: "Secret history scan", status: "not_measured", bad: [], note: "Not a git history.", unknownCount: 0 }]);
+  assert.equal(notMeasured.status, "skipped");
+  assert.equal(notMeasured.passed, 0);
+  assert.match(notMeasured.reason!, /Secret history scan: not measured/);
+
+  const unknown = securityLayerResult([{ name: "Dependency check", status: "measured", bad: [], note: "", unknownCount: 2 }]);
+  assert.equal(unknown.status, "skipped");
+  assert.match(unknown.reason!, /2 advisor(y|ies) with unknown severity/);
+
+  const failing = securityLayerResult([{ name: "Dependency check", status: "partial", bad: ["CVE-1 (high)"], note: "", unknownCount: 0 }]);
+  assert.equal(failing.status, "failed");
+
+  assert.equal(securityLayerResult([]).status, "skipped");
 });
 
 test("storage refuses bad ids and screenshot paths stay inside a run's shots folder", () => {

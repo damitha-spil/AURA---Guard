@@ -157,6 +157,52 @@ export function snapshotA11y(snapshots: Map<string, Snap>): { findings: A11yFind
   return { findings, checked };
 }
 
+/** Status a static check reports. "threw" is added by the layer when a check throws. */
+export type ScanStatusLike = "measured" | "partial" | "not_measured";
+
+/** One static check in the security layer, after it ran. */
+export interface SecurityCheckOutcome {
+  name: string;
+  status: ScanStatusLike | "threw";
+  bad: string[];
+  note: string;
+  unknownCount: number;
+}
+
+/**
+ * Turn the security checks into a layer result. A check that did not measure, measured only partly, or
+ * has advisories of unknown severity is skipped with its reason. It is never counted as passed.
+ */
+export function securityLayerResult(outcomes: readonly SecurityCheckOutcome[]): LayerResult {
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+  const notes: string[] = [];
+  const reasons: string[] = [];
+  for (const o of outcomes) {
+    if (o.note) notes.push(`${o.name}: ${o.note}`);
+    if (o.bad.length > 0) {
+      failed++;
+      continue;
+    }
+    if (o.status === "measured" && o.unknownCount === 0) {
+      passed++;
+      continue;
+    }
+    skipped++;
+    if (o.status === "threw") reasons.push(`${o.name}: could not run`);
+    else if (o.status === "not_measured") reasons.push(`${o.name}: not measured`);
+    else if (o.status === "partial") reasons.push(`${o.name}: partial`);
+    if (o.status === "measured" && o.unknownCount > 0) reasons.push(`${o.name}: ${o.unknownCount} advisor${o.unknownCount === 1 ? "y" : "ies"} with unknown severity need review`);
+  }
+  if (failed > 0) return { status: "failed", passed, failed, skipped, notes };
+  if (skipped > 0 || outcomes.length === 0) {
+    const reason = outcomes.length === 0 ? "No scan could run." : `${skipped} check(s) not fully measured: ${reasons.join("; ")}`;
+    return { status: "skipped", passed, failed, skipped, notes, reason };
+  }
+  return { status: "passed", passed, failed, skipped, notes };
+}
+
 export async function runFullAppQa(cfg: GuardConfig, opts: FullQaOptions, deps: FullQaDeps = {}): Promise<FullQaResult> {
   if (activeRun) throw new FullQaBusy();
   activeRun = true;
@@ -387,45 +433,66 @@ async function run(cfg: GuardConfig, opts: FullQaOptions, deps: FullQaDeps): Pro
     if (!repo) return skippedLayer(`No repo whose id contains "${opts.app}" is configured. Add it under Repositories.`);
     const s = deps.security ?? { gitleaks: secGitleaksHistory, dependencies: secDependencyCves, semgrep: secSemgrepScan, deadCode: qeDeadCodeScan, boundaries: qeArchBoundaries };
     const target = { repo: repo.id, targetDir: repo.path };
-    let passed = 0, failed = 0, skipped = 0;
+    const outcomes: SecurityCheckOutcome[] = [];
     const notes = [`Repo: ${repo.id}. Mutation testing is not part of Full QA.`];
-    const tool = async (name: string, fn: () => Promise<{ bad: string[]; info?: string }>): Promise<void> => {
+    const tool = async (name: string, fn: () => Promise<{ bad: string[]; status: ScanStatusLike; note: string; unknownCount?: number }>): Promise<void> => {
       if (signal?.aborted) throw new RunStopped("user");
       try {
         const r = await fn();
-        if (r.info) notes.push(`${name}: ${r.info}`);
-        if (!r.bad.length) { passed++; return; }
-        failed++;
+        const outcome: SecurityCheckOutcome = { name, status: r.status, bad: r.bad, note: r.note, unknownCount: r.unknownCount ?? 0 };
+        outcomes.push(outcome);
+        if (!r.bad.length) return;
         for (const detail of r.bad.slice(0, 20)) result.security.push({ tool: name, severity: "high", detail });
         addFailure({ phase: "security", title: `${name} reports problems in ${repo.id}`, route: "", target: name, expected: "No high severity findings", actual: `${r.bad.length} finding(s). First: ${r.bad[0]}`, severity: "high" });
       } catch (e) {
         if (e instanceof RunStopped) throw e;
-        skipped++;
-        notes.push(`${name} could not run: ${(e as Error).message.slice(0, 160)}`);
+        outcomes.push({ name, status: "threw", bad: [], note: `could not run: ${(e as Error).message.slice(0, 160)}`, unknownCount: 0 });
       }
     };
     await tool("Secret history scan", async () => {
       const r = await s.gitleaks(cfg, target);
-      return { bad: r.findings.map((f) => `${(f as { ruleId?: string; file?: string }).ruleId ?? "secret"} in ${(f as { file?: string }).file ?? "history"}`), info: `${r.commitsScanned} commits scanned` };
+      return {
+        bad: r.findings.map((f) => `${(f as { ruleId?: string; secretKind?: string; file?: string }).secretKind ?? (f as { ruleId?: string }).ruleId ?? "secret"} in ${(f as { file?: string }).file ?? "history"}`),
+        status: r.status,
+        note: `${r.commitsScanned} commits scanned. ${r.note}`,
+      };
     });
     await tool("Dependency check", async () => {
       const r = await s.dependencies(cfg, { ...target, recordDefects: false });
-      return { bad: r.vulnerabilities.filter((v) => /critical|high/i.test(v.severity)).map((v) => `${(v as { id?: string }).id ?? "CVE"} (${v.severity})`), info: `${r.lockfilesScanned} lockfiles, engine ${r.engine}` };
+      return {
+        bad: r.vulnerabilities.filter((v) => /critical|high/i.test(v.severity)).map((v) => `${(v as { id?: string }).id ?? "CVE"} (${v.severity})`),
+        status: r.status,
+        note: `${r.lockfilesScanned} lockfiles, engine ${r.engine}. ${r.note}`,
+        unknownCount: r.unknownCount,
+      };
     });
     await tool("Static analysis", async () => {
       const r = await s.semgrep(cfg, { ...target, recordDefects: false });
-      return { bad: r.findings.filter((f) => /critical|high|error/i.test(String((f as { severity?: string }).severity))).map((f) => { const x = f as { ruleId?: string; file?: string; line?: number }; return `${x.ruleId ?? "rule"} at ${x.file ?? "?"}:${x.line ?? 0}`; }), info: `${r.totalFindings} findings in all, engine ${r.engine}` };
+      return {
+        bad: r.findings.filter((f) => /critical|high|error/i.test(String((f as { severity?: string }).severity))).map((f) => { const x = f as { ruleId?: string; file?: string; line?: number }; return `${x.ruleId ?? "rule"} at ${x.file ?? "?"}:${x.line ?? 0}`; }),
+        status: r.status,
+        note: `${r.totalFindings} findings in all, engine ${r.engine}. ${r.note}`,
+      };
     });
     await tool("Dead code", async () => {
       const r = await s.deadCode(cfg, target);
-      return { bad: [], info: `${r.unusedFiles.length} unused files, ${r.unusedExports.length} unused exports, ${r.unusedDependencies.length} unused dependencies (information only)` };
+      return {
+        bad: [],
+        status: r.status,
+        note: `${r.unusedFiles.length} unused files, ${r.unusedExports.length} unused exports, ${r.unusedDependencies.length} unused dependencies (information only). ${r.note}`,
+      };
     });
     await tool("Architecture boundaries", async () => {
       const r = await s.boundaries(cfg, target);
-      return { bad: [...r.boundaryViolations.map((v) => `${v.from} imports ${v.to} (${v.rule})`), ...r.circularDependencies.map((c) => `cycle: ${c.join(" > ")}`)] };
+      return {
+        bad: [...r.boundaryViolations.map((v) => `${v.from} imports ${v.to} (${v.rule})`), ...r.circularDependencies.map((c) => `cycle: ${c.join(" > ")}`)],
+        status: r.status,
+        note: r.note,
+      };
     });
     result.security.splice(MAX_KEPT_FINDINGS);
-    return { status: failed ? "failed" : passed ? "passed" : "skipped", passed, failed, skipped, notes, ...(!failed && !passed ? { reason: "No scan could run." } : {}) };
+    const layer = securityLayerResult(outcomes);
+    return { ...layer, notes: [...notes, ...layer.notes ?? []] };
   };
 
   const layerApi = async (): Promise<LayerResult> => {

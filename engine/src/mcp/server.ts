@@ -467,7 +467,7 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
     repo: z.string().optional(),
     pattern: z.string().optional(),
   });
-  registerReo("qe_dead_code_scan", "Detect unused exports, orphan files, and unused npm dependencies (Knip pattern).", {
+  registerReo("qe_dead_code_scan", "Detect unused exports, orphan files, and unused npm dependencies (built-in import graph; Knip is not run).", {
     repo: z.string().optional(),
   });
   registerReo("qe_arch_boundaries", "Check module boundary rules and circular dependencies (dependency-cruiser pattern).", {

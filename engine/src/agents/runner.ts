@@ -96,6 +96,19 @@ const agentDisplayName = (agentId: string, customMap: Map<string, CustomAgentSpe
   return customMap.get(agentId)?.name || agentId;
 };
 
+/** Words for a release gate. Only PASS reads as a pass; NOT_MEASURED and NEEDS_REVIEW never do. */
+function gateLabel(gate: string): string {
+  if (gate === "PASS") return "PASS";
+  if (gate === "BLOCK_RELEASE") return "BLOCK RELEASE";
+  if (gate === "NEEDS_REVIEW") return "NEEDS REVIEW (not a pass)";
+  return "NOT MEASURED (nothing was scanned; not a pass)";
+}
+
+/** " (partial)" when a scan was cut short, so a partial result never reads as complete. */
+function partialSuffix(status: string | undefined): string {
+  return status === "partial" ? " (partial)" : "";
+}
+
 async function runToolTracked(
   ctx: StepRunContext,
   toolId: string,
@@ -159,6 +172,9 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
       const refine = analyzeRefinementAndKbDrift(ctx.cfg, null, {});
       const astRes = await reviewAstGrep(ctx.cfg, {}).catch(() => null);
       const boundRes = await qeArchBoundaries(ctx.cfg, {}).catch(() => null);
+      // A scan that threw or did not measure is shown as "not measured", never as zero hits.
+      const astMeasured = astRes !== null && astRes.status !== "not_measured";
+      const boundsMeasured = boundRes !== null && boundRes.status !== "not_measured";
       for (const f of refine.refinements.slice(0, 3)) {
         if (f.kind === "deep-nesting" || f.kind === "large-change") {
           ctx.recordDefect({
@@ -180,20 +196,29 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
         }
       }
       return {
-        detail: `${traj.churnHotspots.length} hotspot(s), ${refine.refinements.length} refinement(s), ${astRes?.findings.length ?? 0} AST hit(s), ${boundRes?.circularDependencies.length ?? 0} cycle(s)`,
+        detail: `${traj.churnHotspots.length} hotspot(s), ${refine.refinements.length} refinement(s), ${
+          astMeasured ? `${astRes.findings.length} AST hit(s)` : "AST not measured"
+        }, ${boundsMeasured ? `${boundRes.circularDependencies.length} cycle(s)` : "boundaries not measured"}`,
         output: {
           hotspots: traj.churnHotspots.slice(0, 5),
           refinements: refine.refinements.length,
           staleAnchors: refine.staleAnchors.length,
-          astFindings: astRes?.findings.length ?? 0,
-          cycles: boundRes?.circularDependencies.length ?? 0,
+          astStatus: astRes?.status ?? "not_measured",
+          astFindings: astMeasured ? astRes.findings.length : null,
+          boundsStatus: boundRes?.status ?? "not_measured",
+          cycles: boundsMeasured ? boundRes.circularDependencies.length : null,
         },
       };
     });
     if (!ctx.signal.aborted && (!ctx.allowedTools || ctx.allowedTools.has("qe_mutation_score"))) {
-      await runToolTracked(ctx, "qe_mutation_score", "Measuring mutation site coverage", async () => {
+      await runToolTracked(ctx, "qe_mutation_score", "Estimating mutation coverage (no mutants are run)", async () => {
         const mut = await qeMutationScore(ctx.cfg, {});
-        return { detail: `Mutation adequacy: ${mut.mutationScorePct}% across ${mut.filesAnalyzed} file(s)`, output: mut };
+        // No mutants run, so there is no mutation score. The assertion count is shown only as a labelled estimate.
+        const detail =
+          mut.assertionEstimatePct === null
+            ? "Mutation score: not measured (nothing to measure; no mutants are run)"
+            : `Mutation score: not measured (no mutants are run). Assertion estimate ${mut.assertionEstimatePct}% over ${mut.filesAnalyzed} file(s), an estimate only`;
+        return { detail, output: mut };
       });
     }
   },
@@ -202,9 +227,22 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
     await runToolTracked(ctx, "review_ast_grep", "Running Tier 0 AST & architecture boundary review", async () => {
       const ast = await reviewAstGrep(ctx.cfg, {});
       const bounds = await qeArchBoundaries(ctx.cfg, {});
+      const astText =
+        ast.status === "not_measured"
+          ? "AST not measured"
+          : `${ast.findings.length} AST finding(s) across ${ast.filesScanned} file(s)${partialSuffix(ast.status)}`;
+      const boundsText =
+        bounds.status === "not_measured"
+          ? "boundaries not measured"
+          : `${bounds.circularDependencies.length} circular dep(s)${partialSuffix(bounds.status)}`;
       return {
-        detail: `${ast.findings.length} AST finding(s) across ${ast.filesScanned} file(s); ${bounds.circularDependencies.length} circular dep(s)`,
-        output: { astFindings: ast.findings.slice(0, 10), cycles: bounds.circularDependencies.length },
+        detail: `${astText}; ${boundsText}`,
+        output: {
+          astStatus: ast.status,
+          astFindings: ast.status === "not_measured" ? null : ast.findings.slice(0, 10),
+          boundsStatus: bounds.status,
+          cycles: bounds.status === "not_measured" ? null : bounds.circularDependencies.length,
+        },
       };
     });
   },
@@ -252,9 +290,26 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
           evidencePaths: [],
         });
       }
+      // A scan that threw is NOT_MEASURED, never PASS or zero findings.
+      const sastText =
+        semgrepRes && semgrepRes.status !== "not_measured"
+          ? `${semgrepRes.totalFindings}${partialSuffix(semgrepRes.status)}`
+          : "not measured";
+      const cveGate = cveRes?.releaseGate ?? "NOT_MEASURED";
+      const cveText = cveRes && cveRes.status !== "not_measured"
+        ? `${cveRes.vulnerabilities.length} known CVE(s), ${cveRes.unknownCount} unknown severity, gate ${gateLabel(cveGate)}${partialSuffix(cveRes.status)}`
+        : `not measured, gate ${gateLabel(cveGate)}`;
       return {
-        detail: `Backend QA: ${backendQa.passed}/${backendQa.checks.length} passed · SAST: ${semgrepRes?.totalFindings ?? 0} · CVEs: ${cveRes?.vulnerabilities.length ?? 0} (${cveRes?.releaseGate ?? "PASS"})${probeRes ? ` · HTTP probes: ${probeRes.failed} failed` : ""}`,
-        output: { backendQa, semgrep: semgrepRes?.totalFindings ?? 0, cves: cveRes?.releaseGate ?? "PASS", probeRes },
+        detail: `Backend QA: ${backendQa.passed}/${backendQa.checks.length} passed · SAST: ${sastText} · CVEs: ${cveText}${probeRes ? ` · HTTP probes: ${probeRes.failed} failed` : ""}`,
+        output: {
+          backendQa,
+          semgrep: semgrepRes && semgrepRes.status !== "not_measured" ? semgrepRes.totalFindings : null,
+          semgrepStatus: semgrepRes?.status ?? "not_measured",
+          cves: cveGate,
+          cvesStatus: cveRes?.status ?? "not_measured",
+          unknownSeverity: cveRes?.unknownCount ?? null,
+          probeRes,
+        },
       };
     });
   },
@@ -337,8 +392,8 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
         }
       }
       return {
-        detail: `Release gate hint: ${cves.releaseGate} (${cves.vulnerabilities.length} CVE(s), risk=${traj.riskLevel})`,
-        output: { releaseGate: cves.releaseGate, cves: cves.vulnerabilities.length, trajectoryRisk: traj.riskLevel },
+        detail: `Release gate: ${gateLabel(cves.releaseGate)} (${cves.vulnerabilities.length} known CVE(s), ${cves.unknownCount} unknown severity, scan ${cves.status}, risk=${traj.riskLevel})`,
+        output: { releaseGate: cves.releaseGate, scanStatus: cves.status, cves: cves.vulnerabilities.length, unknownSeverity: cves.unknownCount, trajectoryRisk: traj.riskLevel },
       };
     });
   },
@@ -347,9 +402,19 @@ const STEP_RUNNERS: Record<AgentId, (ctx: StepRunContext) => Promise<void>> = {
     await runToolTracked(ctx, "qe_arch_boundaries", "Checking module boundaries, circular imports & dead code", async () => {
       const bounds = await qeArchBoundaries(ctx.cfg, {});
       const dead = await qeDeadCodeScan(ctx.cfg, {});
+      const boundsText =
+        bounds.status === "not_measured"
+          ? "boundaries not measured"
+          : `${bounds.boundaryViolations.length} boundary violation(s), ${bounds.circularDependencies.length} cycle(s)${partialSuffix(bounds.status)}`;
+      const deadText =
+        dead.status === "not_measured" ? "dead code not measured" : `${dead.unusedExports.length} unused export(s)${partialSuffix(dead.status)}`;
       return {
-        detail: `${bounds.boundaryViolations.length} boundary violation(s), ${bounds.circularDependencies.length} cycle(s), ${dead.unusedExports.length} unused export(s)`,
-        output: { bounds, unusedExports: dead.unusedExports.length, unusedDeps: dead.unusedDependencies },
+        detail: `${boundsText}; ${deadText}`,
+        output: {
+          bounds,
+          unusedExports: dead.status === "not_measured" ? null : dead.unusedExports.length,
+          unusedDeps: dead.status === "not_measured" ? null : dead.unusedDependencies,
+        },
       };
     });
   },

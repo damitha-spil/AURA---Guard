@@ -6,8 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Db } from "../index/db.ts";
 import { maskDeep } from "../qa/safe-out.ts";
-import { defaultBase, readDiff } from "../review/diff.ts";
-import { gitTry } from "../review/git.ts";
+import { safeGitSync } from "../repos/safe-git.ts";
 import type { GuardConfig } from "../types.ts";
 
 /** Minimum commits touching a file in the window to flag a churn hotspot. */
@@ -30,8 +29,14 @@ export interface ChurnHotspot {
   totalChurn: number;
 }
 
+/** Commits analysed at most. Reason: bounds the history read; a longer range is reported partial. */
+export const TRAJECTORY_COMMIT_CAP = 40;
+
 export interface CommitTrajectoryReport {
   generatedAt: string;
+  /** partial when a cap or a fallback changed what was analysed. */
+  status: "measured" | "partial" | "not_measured";
+  notes: string[];
   repo: string;
   commitsAnalyzed: number;
   riskLevel: "low" | "medium" | "high";
@@ -78,6 +83,11 @@ function parseNumstatLog(raw: string): TrajectoryCommit[] {
   return commits;
 }
 
+/** Base of the commit range: origin/development when it exists, else the parent of HEAD. A..B lists the same commits as merge-base..B for a branch. */
+function rangeBase(repoPath: string): string {
+  return safeGitSync(repoPath, ["rev-parse", "--verify", "--quiet", "origin/development"]) !== null ? "origin/development" : "HEAD~1";
+}
+
 export function analyzeCommitTrajectory(
   cfg: GuardConfig,
   _db: Db | null,
@@ -95,23 +105,33 @@ export function analyzeCommitTrajectory(
   let commits: TrajectoryCommit[] = opts.commitsOverride ?? [];
   let finalFiles = new Set<string>(opts.finalFilesOverride ?? []);
 
+  const trajectoryNotes: string[] = [];
+  let trajectoryStatus: "measured" | "partial" | "not_measured" = "measured";
   if (!opts.commitsOverride && targetRepo && existsSync(targetRepo.path)) {
     const head = opts.head ?? "HEAD";
-    const base = opts.base ?? defaultBase(targetRepo.path, head);
+    const base = opts.base ?? rangeBase(targetRepo.path);
     const days = Math.max(1, Math.min(30, opts.lookbackDays ?? 7));
-    const raw =
-      gitTry(targetRepo.path, ["log", `${base}..${head}`, "--numstat", `--format=__C__%x00%H%x00%aN%x00%cI%x00%s`]) ||
-      gitTry(targetRepo.path, ["log", `--since=${days}.days`, "-n", "40", "--numstat", `--format=__C__%x00%H%x00%aN%x00%cI%x00%s`]) ||
-      "";
-    commits = parseNumstatLog(raw);
-    if (finalFiles.size === 0) {
-      try {
-        const diff = readDiff(targetRepo.path, { base, head });
-        finalFiles = new Set(diff.files.map((f) => f.path));
-      } catch {
-        /* ignore single-commit repo */
-      }
+    const fmt = "--format=__C__%x00%H%x00%aN%x00%cI%x00%s";
+    // One extra commit is asked for, so a range over the cap is seen as over it.
+    let raw = safeGitSync(targetRepo.path, ["log", base + ".." + head, "-n", String(TRAJECTORY_COMMIT_CAP + 1), "--numstat", fmt]);
+    if (!raw || !raw.trim()) {
+      trajectoryStatus = "partial";
+      trajectoryNotes.push("The range " + base + ".." + head + " gave no commits, so the last " + TRAJECTORY_COMMIT_CAP + " commits in " + days + " day(s) were used instead.");
+      raw = safeGitSync(targetRepo.path, ["log", "--since=" + days + ".days", "-n", String(TRAJECTORY_COMMIT_CAP + 1), "--numstat", fmt]) ?? "";
     }
+    commits = parseNumstatLog(raw);
+    if (commits.length > TRAJECTORY_COMMIT_CAP) {
+      commits = commits.slice(0, TRAJECTORY_COMMIT_CAP);
+      trajectoryStatus = "partial";
+      trajectoryNotes.push("Stopped at " + TRAJECTORY_COMMIT_CAP + " commits; older commits in the range were not analysed.");
+    }
+    if (finalFiles.size === 0) {
+      const names = safeGitSync(targetRepo.path, ["diff", "--name-only", base, head]);
+      if (names !== null) finalFiles = new Set(names.split(/\r?\n/).map((x) => x.trim()).filter(Boolean));
+    }
+  } else if (!opts.commitsOverride) {
+    trajectoryStatus = "not_measured";
+    trajectoryNotes.push("No repo folder was found, so no commits were analysed.");
   }
 
   const byFile = new Map<string, { touches: number; fixups: number; churn: number; authors: Set<string> }>();
@@ -184,6 +204,8 @@ export function analyzeCommitTrajectory(
     scopeAreas,
     scopeAtomicityOk,
     crossAuthorOverlaps: crossAuthorOverlaps.slice(0, 12),
+    status: trajectoryStatus,
+    notes: trajectoryNotes,
     recommendations,
   });
 }
