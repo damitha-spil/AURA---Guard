@@ -23,10 +23,10 @@ import { DiffView } from "@/components/app/diff-view";
 import { ProofPanel } from "@/components/app/proof-panel";
 import { ReportViews } from "@/components/app/report-view";
 import { EmptyState, Page, PageHeader, TableSkeleton } from "@/components/app/page";
-import { PullList, PullSheet, SourceErrors } from "@/components/app/pull-list";
+import { PullList, SourceErrors } from "@/components/app/pull-list";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
 import { useDiffPrefs } from "@/lib/diff-prefs";
-import { ago, type Pull, type PullsReply } from "@/lib/pulls";
+import { ago, type PullsReply } from "@/lib/pulls";
 import { WORKTREE, byWhoActs, refLabel, type Branch, type Commit, type Repo, type RepoDiff, type Review } from "@/lib/repos";
 
 const api = (id: string, rest = "") => `/api/repos/${encodeURIComponent(id)}${rest}`;
@@ -200,9 +200,8 @@ function ReviewPanel({ repoId, base, head, onFile }: { repoId: string; base: str
   );
 }
 
-function RepoPulls({ repoId, onOpenPulls }: { repoId: string; onOpenPulls: (repoId: string) => void }) {
+function RepoPulls({ repoId, onOpenPulls }: { repoId: string; onOpenPulls: (repoId: string, pullNumber?: number) => void }) {
   const [reload, setReload] = React.useState(0);
-  const [open, setOpen] = React.useState<Pull | null>(null);
   const { data, error, loading } = useLoad<PullsReply>("/api/pulls?state=open", (d) => Array.isArray(d.pulls) && Array.isArray(d.sources), reload);
   const mine = data?.pulls.filter((p) => p.repoId === repoId) ?? [];
   const failed = data?.sources.filter((s) => s.repoId === repoId && !s.ok) ?? [];
@@ -220,8 +219,7 @@ function RepoPulls({ repoId, onOpenPulls }: { repoId: string; onOpenPulls: (repo
         </div>
       )}
       {data && failed.length === 0 && mine.length === 0 && <EmptyState icon={GitPullRequest} title="No open pull requests" />}
-      {mine.length > 0 && <PullList pulls={mine} onShow={setOpen} />}
-      <PullSheet pull={open} onClose={() => setOpen(null)} />
+      {mine.length > 0 && <PullList pulls={mine} onShow={(p) => onOpenPulls(repoId, p.number)} />}
     </div>
   );
 }
@@ -235,7 +233,7 @@ function Detail({
 }: {
   repo: Repo;
   onBack: () => void;
-  onOpenPulls: (repoId: string) => void;
+  onOpenPulls: (repoId: string, pullNumber?: number) => void;
   onOpenLibrary?: (repoId: string, branch?: string) => void;
   onOpenCodeReview?: (repoId: string, branch?: string) => void;
 }) {
@@ -452,7 +450,7 @@ export function ReposView({
   onOpenLibrary,
   onOpenCodeReview,
 }: {
-  onOpenPulls: (repoId: string) => void;
+  onOpenPulls: (repoId: string, pullNumber?: number) => void;
   onOpenLibrary?: (repoId: string, branch?: string) => void;
   onOpenCodeReview?: (repoId: string, branch?: string) => void;
 }) {

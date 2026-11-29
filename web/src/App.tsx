@@ -179,8 +179,9 @@ export function App() {
     setRadius(r);
     writeRadius(r);
   }, []);
-  // Set when a repository page opens the pull request list; the sidebar clears it again.
+  // Set when a repository page opens the pull request list or a specific PR; the sidebar clears it again.
   const [pullsSource, setPullsSource] = React.useState("");
+  const [pullsTarget, setPullsTarget] = React.useState<{ repoId: string; number: number } | null>(null);
   const [repoLibTarget, setRepoLibTarget] = React.useState<{ repoId: string; branch?: string } | null>(null);
   const [codeReviewTarget, setCodeReviewTarget] = React.useState<{ repoId: string; branch?: string } | null>(null);
   const [headSlot, setHeadSlot] = React.useState<HTMLElement | null>(null);
@@ -268,6 +269,7 @@ export function App() {
 
   const goTo = React.useCallback((v: ViewId) => {
     setPullsSource("");
+    setPullsTarget(null);
     if (v === "workspace") setWorkspaceSeen(true);
     setView(v);
   }, []);
@@ -517,7 +519,13 @@ export function App() {
                   />
                 )}
                 {view === "usage" && <UsageView />}
-                {view === "pulls" && <PullsView initialSource={pullsSource} />}
+                {view === "pulls" && (
+                  <PullsView
+                    initialSource={pullsSource}
+                    initialPull={pullsTarget}
+                    onClearInitialPull={() => setPullsTarget(null)}
+                  />
+                )}
                 {(view === "code-quality" || view === "code-review") && (
                   <CodeQualityView
                     onOpenQaLab={() => goTo("qa")}
@@ -532,8 +540,9 @@ export function App() {
                 {view === "live-pages" && <LivePagesView onOpenWorkspace={launchWorkspace} />}
                 {view === "repos" && (
                   <ReposView
-                    onOpenPulls={(repoId) => {
+                    onOpenPulls={(repoId, pullNumber) => {
                       setPullsSource(repoId);
+                      setPullsTarget(pullNumber ? { repoId, number: pullNumber } : null);
                       setView("pulls");
                     }}
                     onOpenLibrary={(repoId, branch) => {

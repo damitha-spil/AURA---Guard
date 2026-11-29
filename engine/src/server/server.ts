@@ -335,7 +335,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     return { db: cached.db, release: () => {} };
   };
   const repoRoutes = createRepoRoutes(deps.repos);
-  const prRoutes = createPrRoutes(deps.repos?.pulls);
+  const prRoutes = createPrRoutes(deps.repos?.pulls, cfg.root);
   const listPullsForAgent = createPullLister(deps.repos?.pulls);
   const providerRoutes = createProviderRoutes();
   const lock = new HeavyLock();
@@ -414,7 +414,20 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     }
     const dcfg = cfg;
     if (await repoRoutes({ req, res, path, method, cfg, complete: deps.complete, openIndex })) return;
-    if (await prRoutes({ req, res, path, method, cfg })) return;
+    if (
+      await prRoutes({
+        req,
+        res,
+        path,
+        method,
+        cfg,
+        complete: deps.complete,
+        backendInfo: cachedBackend,
+        confirmGate: (body, a) => confirmGate(res, body, a),
+      })
+    ) {
+      return;
+    }
     if (await handleCodeQualityRoute({ req, res, path, method, cfg, lock, confirmGate })) return;
     if (
       await handleCodeReviewRoute({
