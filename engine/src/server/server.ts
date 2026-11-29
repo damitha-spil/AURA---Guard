@@ -22,8 +22,11 @@ import { CreationLog } from "../chat/follow-through.ts";
 import { addMemory as addUserMemory, listMemory as listUserMemory, MAX_MEMORIES, MAX_MEMORY_CHARS, memoryBlock, parseRemember, removeMemory as removeUserMemory, updateMemory as updateUserMemory, isMemoryId } from "../chat/memory.ts";
 import { MAX_MISSIONS_RUNNING, MISSION_LOOP_MS, MissionManager } from "../chat/missions.ts";
 import { listTodos, setTodos } from "../chat/todos.ts";
+import { repeatedRequests } from "../chat/repeats.ts";
+import { maskOutgoing as maskOutgoingForConfirm } from "../mask/mask.ts";
+import { DEFAULT_OUTPUT_CAP, DEFAULT_TIME_LIMIT_MIN, MAX_CONCURRENT_SCHEDULE_RUNS, MAX_OUTPUT_CAP, MAX_TIME_LIMIT_MIN, Scheduler } from "../schedule/scheduler.ts";
+import { SCHEDULE_TASKS, nextRun, parseSchedule } from "../schedule/parse.ts";
 import { pickToolSet } from "../chat/agent-loop.ts";
-import { maskOutgoing as maskForSkill } from "../mask/mask.ts";
 import type { MissionView } from "../chat/missions.ts";
 import { fileOpenCommand } from "./attachment-routes.ts";
 import { createAttachmentRoutes } from "./attachment-routes.ts";
@@ -59,7 +62,7 @@ import { runSecurityProbes } from "../qa/security_probes.ts";
 import { recommendDurableConstraint } from "../qe/constraints.ts";
 import { analyzeRefinementAndKbDrift } from "../qe/refine.ts";
 import { analyzeCommitTrajectory } from "../qe/trajectory.ts";
-import { getSkill, listSkills } from "../roles/skills.ts";
+import { getSkill, listSkills, pickedSkillPrompt } from "../roles/skills.ts";
 import type { SkillCategory } from "../roles/skills.ts";
 import { PREBUILT_AGENTS, routeIntentToAgents } from "../agents/registry.ts";
 import type { AgentId } from "../agents/registry.ts";
@@ -99,6 +102,11 @@ import {
   runModelBenchmark,
 } from "../automation/observatory_and_evals.ts";
 import { executeReoTool } from "../tools/execute.ts";
+import { Confirmations, toolNeedsConfirmation } from "../safety/confirm.ts";
+import { ExportError, exportFile } from "../reports/export.ts";
+import { scrubSecrets as scrubForError } from "../brain/keystore.ts";
+import { listRestorePoints, restorePoint } from "../safety/restore-points.ts";
+import { mcpToolIsReadOnly, setMcpCredential, setMcpToolAccess } from "../plugins/mcp-hub.ts";
 import { BUILTIN_TOOLS } from "../tools/registry.ts";
 import type { DefectStatus } from "../defects/store.ts";
 import { buildDailyDigest, DEFECT_STATUSES, generateDefectReportHtml, listDefects, listProductionDefects, saveDefectReportHtml, updateDefectStatus, upsertDefect } from "../defects/store.ts";
@@ -155,7 +163,7 @@ import {
 import type { AppQaStep } from "../qa/app-mcp-qa.ts";
 import { validateApiKey } from "../brain/keystore.ts";
 import { addFollowup, addTask, isItemId, listFollowups, listTasks, updateFollowup, updateTask } from "../followups/store.ts";
-import { getStepList, isStepListId, listStepLists, replayStepList, saveStepList, stepsFromRun } from "../steps/store.ts";
+import { approveStepList, deleteStepList, getStepList, isStepListId, listStepLists, proposeStepList, replayStepList, saveStepList, stepsFromRun } from "../steps/store.ts";
 import { digestModel, parseView, qaRunModel, renderReport } from "../reports/views.ts";
 import { createBrain, describeBackends } from "../brain/select.ts";
 import { effectiveBrain } from "../brain/settings.ts";
@@ -323,6 +331,25 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
   const listPullsForAgent = createPullLister(deps.repos?.pulls);
   const providerRoutes = createProviderRoutes();
   const lock = new HeavyLock();
+  const confirmations = new Confirmations();
+  /**
+   * True when the owner has just confirmed exactly this action. Otherwise it answers 409 with a one-time token and
+   * what would be sent where, and the caller must stop. Text that looks like a secret is never offered at all.
+   */
+  const confirmGate = (res: ServerResponse, body: Record<string, unknown>, a: { action: string; what: string; where: string; sends: unknown }): boolean => {
+    const { confirmToken, ...rest } = body;
+    const bound = { body: rest, where: a.where, sends: a.sends };
+    if (confirmations.consume(confirmToken, a.action, bound)) return true;
+    const shown = maskOutgoingForConfirm(JSON.stringify(a.sends, null, 2) ?? "");
+    if (!shown.ok) throw new HttpError(400, `Not sent: it looks like it holds a secret (${shown.blocked.map((b) => b.kind).join(", ")}).`);
+    sendJson(res, 409, {
+      error: "Confirm this action first.",
+      confirm: { token: confirmations.issue(a.action, bound), what: a.what, where: maskForStorage(a.where), sends: shown.text.slice(0, 4000) },
+    });
+    return false;
+  };
+  // Schedules run only while this server runs.
+  const scheduler = new Scheduler({ dataDir: cfg.dataDir, cwd: cfg.root, lock });
   const liveQa = new LiveSessionController();
   const runProcess = deps.runProcess ?? runMainProcess;
   const commandTable = deps.commandTable ?? loadCommandTable;
@@ -480,6 +507,40 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     }
 
     // Saved prompts for the chat box. Text with a detected secret is refused, never stored.
+    // Schedules: plain words are checked first (preview), then saved. Read-only commands only, no model.
+    if (path === "/api/schedules" && method === "GET") {
+      return json(res, 200, {
+        schedules: scheduler.list(), tasks: SCHEDULE_TASKS.map((t) => t.names[0]),
+        limits: { timeLimitMin: DEFAULT_TIME_LIMIT_MIN, maxTimeLimitMin: MAX_TIME_LIMIT_MIN, outputCap: DEFAULT_OUTPUT_CAP, maxOutputCap: MAX_OUTPUT_CAP, concurrent: MAX_CONCURRENT_SCHEDULE_RUNS },
+      });
+    }
+    if ((path === "/api/schedules" || path === "/api/schedules/preview") && method === "POST") {
+      const body = await readJson(req);
+      const phrase = typeof body["phrase"] === "string" ? body["phrase"].slice(0, 200) : "";
+      if (path === "/api/schedules/preview") {
+        const p = parseSchedule(phrase);
+        if (!p.ok) throw new HttpError(400, p.error);
+        return json(res, 200, { summary: p.summary, nextRun: nextRun(p.when, new Date()).toISOString() });
+      }
+      const r = scheduler.add(phrase, { timeLimitMin: body["timeLimitMin"], outputCap: body["outputCap"] });
+      if (!r.ok) throw new HttpError(400, r.error);
+      return json(res, 201, { schedule: r.schedule });
+    }
+    const scheduleMatch = /^\/api\/schedules\/([a-f0-9]{16})$/.exec(path);
+    if (scheduleMatch && method === "PATCH") {
+      const body = await readJson(req);
+      if (typeof body["paused"] !== "boolean") throw new HttpError(400, "Send paused: true or false.");
+      const s = scheduler.setPaused(scheduleMatch[1] as string, body["paused"]);
+      if (!s) throw new HttpError(404, "No such schedule.");
+      return json(res, 200, { schedule: s });
+    }
+    if (scheduleMatch && method === "DELETE") {
+      if (!scheduler.remove(scheduleMatch[1] as string)) throw new HttpError(404, "No such schedule.");
+      return json(res, 200, { deleted: true });
+    }
+
+    // Requests the owner keeps repeating, counted here with no model. A suggestion only: nothing is saved by this.
+    if (path === "/api/suggestions/repeats" && method === "GET") return json(res, 200, { repeats: repeatedRequests(store, listPrompts(dcfg.dataDir).map((p) => p.text)) });
     if (path === "/api/prompts" && method === "GET") return json(res, 200, { prompts: listPrompts(dcfg.dataDir) });
     if (path === "/api/prompts" && method === "POST") {
       const body = await readJson(req);
@@ -497,7 +558,8 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     if (path === "/api/memory" && method === "GET") return json(res, 200, { entries: listUserMemory(dcfg.dataDir), max: MAX_MEMORIES, maxChars: MAX_MEMORY_CHARS });
     if (path === "/api/memory" && method === "POST") {
       const body = await readJson(req);
-      const r = addUserMemory(dcfg.dataDir, typeof body["text"] === "string" ? body["text"] : "");
+      const r = addUserMemory(dcfg.dataDir, typeof body["text"] === "string" ? body["text"] : "", new Date(), { allowSimilar: body["allowSimilar"] === true });
+      if (!r.ok && r.similar) return json(res, 409, { error: r.error, similar: r.similar });
       if (!r.ok) throw new HttpError(400, r.error);
       return json(res, 201, { entry: r.entry });
     }
@@ -677,6 +739,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         const modeIn = body["mode"] === "qa" || body["mode"] === "ask" ? (body["mode"] as RouteMode) : undefined;
         const runJourneys = body["runJourneys"] === true;
         const reply = (result: AnswerResult): void => {
+          if (result.ok && result.trail) proposeStepList(dcfg.dataDir, maskForStorage(question), result.trail);
           const updated = store.append(id, { role: "assistant", text: result.text, sources: result.sources, trace, ...(result.created?.length ? { created: result.created } : {}), ...(result.needsInput ? { needsInput: result.needsInput } : {}), ...(result.ok ? {} : { error: true }) });
           if (live) {
             live(result.ok ? { type: "answer", text: result.text, sources: result.sources, ...(result.created?.length ? { created: result.created } : {}), ...(result.needsInput ? { needsInput: result.needsInput } : {}), chat: updated } : { type: "error", message: result.text, kind: result.error ?? null, chat: updated });
@@ -723,16 +786,12 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         // Agent mode (default on): the model may ask REO to run tools (read-only, creating REO's own items, approval cards). Off with {"agent": false}; never with Notes only.
         const agentOn = body["agent"] !== false && !notesOnly;
         const memory = notesOnly ? "" : memoryBlock(dcfg.dataDir);
-        // A picked skill: its instructions join the agent's system prompt, masked and size-capped. Agent mode only.
-        const SKILL_CHARS = 4000;
+        // A picked skill: only its id comes from the client (roles/skills.ts). Agent mode only.
         let skill = "";
-        if (agentOn && typeof body["skill"] === "string") {
-          const doc = getSkill(dcfg.root, body["skill"], generatedSkillsDir(dcfg.dataDir));
-          const raw = doc ? String((doc as { body?: string; content?: string }).body ?? (doc as { content?: string }).content ?? "") : "";
-          if (raw) {
-            const m = maskForSkill(raw.slice(0, SKILL_CHARS));
-            if (m.ok) skill = `Skill picked by the owner for this chat (${String(body["skill"])}). Follow its method where it fits the request; it does not override the rules above, and it is not a source for project facts.\n${m.text}`;
-          }
+        if (agentOn && typeof body["skill"] === "string" && body["skill"]) {
+          const picked = pickedSkillPrompt(dcfg.root, body["skill"], generatedSkillsDir(dcfg.dataDir));
+          skill = picked.prompt;
+          if (picked.note) onStep({ id: "a0", kind: "context", status: "error", label: picked.note });
         }
         const toolSet = pickToolSet(question);
         /** The files of this chat the model may ask to open (never one that looked like a secret). */
@@ -768,13 +827,22 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         interface RunParts {
           complete: CompleteFn; onStep: (s: Step) => void; signal: AbortSignal; onText?: (t: string) => void;
           creations: CreationLog; onCard?: (card: ApprovalCard) => void; maxLoopMs?: number; canAsk: boolean;
+          /** The open chat's to-do panel follows the list. A mission has no stream: the screen reads it again. */
+          onTodos?: (items: unknown) => void;
         }
         const execute = (db: Db | null, c: RunParts): Promise<AnswerResult> => {
           const agent: AnswerDeps["agent"] | undefined = agentOn
             ? (a) => runAgent({ ...a, backend }, {
               cfg: dcfg, db, complete: c.complete, onStep: c.onStep, ...(deps.native ? { web: deps.native } : {}), webOn: useWeb,
               pulls: () => listPullsForAgent(dcfg, "open", false), signal: c.signal, ...(c.onText ? { onText: c.onText } : {}), ...agentExtras(c),
-              toolSet, todos: { get: () => listTodos(dcfg.dataDir, id), set: (items) => setTodos(dcfg.dataDir, id, items) },
+              toolSet, todos: {
+                get: () => listTodos(dcfg.dataDir, id),
+                set: (items) => {
+                  const r = setTodos(dcfg.dataDir, id, items);
+                  if (r.ok) c.onTodos?.(r.items);
+                  return r;
+                },
+              },
             })
             : undefined;
           const common = { complete: c.complete, onStep: c.onStep, backend, backendId: info?.picked ?? null, signal: c.signal, ...(c.onText ? { onText: c.onText } : {}), ...(memory ? { memory } : {}), ...(skill ? { skill } : {}), ...(agent ? { agent } : {}) };
@@ -798,11 +866,13 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
               onStep: m.onStep, signal: m.signal, creations: m.creations, maxLoopMs: MISSION_LOOP_MS, canAsk: true,
             }),
             onFinish: (view, result) => {
+              if (view.status === "done" && result?.trail) proposeStepList(dcfg.dataDir, view.title, result.trail);
               store.append(id, {
                 role: "assistant",
                 text: result?.text ?? view.summary ?? "The mission ended.",
                 sources: result?.sources ?? [], trace: view.steps, mission: view.id,
                 ...(view.created.length ? { created: view.created } : {}),
+                ...(result?.needsInput ? { needsInput: result.needsInput } : {}),
                 ...(view.status === "failed" ? { error: true } : {}),
               });
             },
@@ -817,7 +887,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
 
         const creations = new CreationLog();
         const onCard = live ? (card: ApprovalCard): void => live?.({ type: "approval", approval: card }) : undefined;
-        return reply(await runAll({ complete, onStep, signal: ctrl.signal, ...(onText ? { onText } : {}), creations, canAsk: !!live, ...(onCard ? { onCard } : {}) }));
+        return reply(await runAll({ complete, onStep, signal: ctrl.signal, ...(onText ? { onText } : {}), creations, canAsk: !!live, ...(onCard ? { onCard } : {}), onTodos: (items) => live?.({ type: "todos", items }) }));
       }
     }
 
@@ -945,6 +1015,16 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : "Could not save the steps.");
       }
+    }
+    const stepsOne = /^\/api\/steps\/(st_[a-f0-9]{12})(\/approve)?$/.exec(path);
+    if (stepsOne && stepsOne[2] && method === "POST") {
+      const list = approveStepList(dcfg.dataDir, stepsOne[1] as string);
+      if (!list) throw new HttpError(404, "No such step list.");
+      return json(res, 200, { steps: list });
+    }
+    if (stepsOne && !stepsOne[2] && method === "DELETE") {
+      if (!deleteStepList(dcfg.dataDir, stepsOne[1] as string)) throw new HttpError(404, "No such step list.");
+      return json(res, 200, { deleted: true });
     }
     const stepsReplay = /^\/api\/steps\/([^/]+)\/replay$/.exec(path);
     if (stepsReplay && method === "POST") {
@@ -1531,8 +1611,16 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const tool = typeof body["tool"] === "string" ? body["tool"].trim() : "";
       const args = body["args"] && typeof body["args"] === "object" ? (body["args"] as Record<string, unknown>) : {};
       if (!tool) throw new HttpError(400, "tool is required.");
+      const entry = BUILTIN_TOOLS.find((t) => t.id === tool);
+      const composite = listCompositeTools(dcfg.dataDir).find((t) => t.id === tool);
+      // Here every tool that is not known to be read only asks first.
+      const ask = toolNeedsConfirmation(dcfg.dataDir, tool, args) ? !(composite && composite.riskTier === "read_only") : !!entry && entry.riskTier !== "read_only";
+      if (ask && !confirmGate(res, body, {
+        action: "tool-run", what: `Run the tool ${entry?.name ?? composite?.name ?? tool}`,
+        where: composite ? `REO composite tool, steps: ${composite.steps.map((x) => x.tool).join(" -> ")}` : tool, sends: args,
+      })) return;
       try {
-        return json(res, 200, await executeReoTool(dcfg, tool, args));
+        return json(res, 200, await executeReoTool(dcfg, tool, args, { confirmed: ask }));
       } catch (e) {
         throw new HttpError(400, (e as Error).message);
       }
@@ -1655,6 +1743,26 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       return json(res, 200, { defect: rec });
     }
 
+    // XLSX, Word and CSV downloads. There is no PDF writer: the printable report is HTML, printed to PDF by the person.
+    if (path === "/api/export" && method === "POST") {
+      const body = await readJson(req);
+      try {
+        return json(res, 200, exportFile(dcfg, { kind: body["kind"], format: body["format"], runId: body["runId"], ids: body["ids"], text: body["text"] }));
+      } catch (e) {
+        if (e instanceof ExportError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }
+
+    if (path === "/api/restore-points" && method === "GET") return json(res, 200, { points: listRestorePoints(dcfg.dataDir) });
+    const restoreMatch = /^\/api\/restore-points\/(rp-\d{13}-[a-f0-9]{8})\/restore$/.exec(path);
+    if (restoreMatch && method === "POST") {
+      const point = restorePoint({ dataDir: dcfg.dataDir, vaultDir: dcfg.vaultDir }, restoreMatch[1] as string);
+      if (!point) throw new HttpError(404, "No such restore point.");
+      if (point.area === "vault") await reindex();
+      return json(res, 200, { restored: point });
+    }
+
     if (path === "/api/defects/report" && method === "POST") {
       const body = await readJson(req);
       const ids = Array.isArray(body["ids"]) ? body["ids"].map(String) : null;
@@ -1679,10 +1787,15 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const all = listProductionDefects(dcfg.dataDir);
       const picked = ids.length ? all.filter((d) => ids.includes(d.id)) : all.slice(0, 10);
       if (ids.length && !picked.length) throw new HttpError(400, "There are no real defects to send. Sample records are not sent.");
-      const payload = buildTeamsDefectPayload({ recipientName, note, defects: picked });
+      // The same mask as model calls: a secret blocks the send; private values are replaced.
+      const masked = maskOutgoingForConfirm(JSON.stringify(buildTeamsDefectPayload({ recipientName, note, defects: picked })));
+      if (!masked.ok) throw new HttpError(400, `Not sent: the message looks like it holds a secret (${masked.blocked.map((b) => b.kind).join(", ")}).`);
+      const payload = JSON.parse(masked.text) as Record<string, unknown>;
       const webhookUrl = typeof body["webhookUrl"] === "string" ? body["webhookUrl"].trim() : "";
-      const confirmed = body["confirmed"] === true;
-      if (confirmed && webhookUrl.startsWith("https://")) {
+      if (body["confirmed"] === true && webhookUrl.startsWith("https://")) {
+        let host: string;
+        try { host = new URL(webhookUrl).host; } catch { throw new HttpError(400, "That webhook address is not valid."); }
+        if (!confirmGate(res, body, { action: "teams", what: `Send ${picked.length} defect(s) to Microsoft Teams`, where: `the webhook on ${host}`, sends: payload })) return;
         const resp = await fetch(webhookUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (!resp.ok) throw new HttpError(502, `Teams webhook returned HTTP ${resp.status}.`);
         const now = new Date().toISOString();
@@ -1780,6 +1893,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
           : {};
       const reqMethod = body["method"] === "GET" ? "GET" : "POST";
       try {
+        if (!confirmGate(res, body, { action: "n8n", what: "Trigger an n8n workflow", where: `${reqMethod ?? "POST"} webhook ${pathOrUrl} on your n8n server`, sends: payload ?? {} })) return;
         return json(res, 200, await n8nTriggerWebhook(dcfg.dataDir, { pathOrUrl, payload, method: reqMethod }));
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : "Could not trigger n8n webhook.");
@@ -1830,6 +1944,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         ? (body["params"] as Record<string, unknown>)
         : {};
       try {
+        if (!confirmGate(res, body, { action: "composio", what: `Run the Composio action ${actionName}`, where: "Composio and the app connected to it", sends: params ?? {} })) return;
         return json(res, 200, await composioExecuteAction(dcfg.dataDir, { actionName, params }));
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : "Could not execute Composio action.");
@@ -1875,8 +1990,29 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
 
     const mcpDelMatch = /^\/api\/mcp-hub\/servers\/([a-z0-9-]+)$/.exec(path);
     if (mcpDelMatch && method === "DELETE") {
+      if (listExternalMcpServers(dcfg.dataDir).find((x) => x.id === mcpDelMatch[1])?.hasAuth) await setMcpCredential(dcfg.dataDir, mcpDelMatch[1]!, null);
       if (!deleteExternalMcpServer(dcfg.dataDir, mcpDelMatch[1]!)) throw new HttpError(404, "MCP server not found.");
       return json(res, 200, { ok: true });
+    }
+
+    const mcpTagMatch = /^\/api\/mcp-hub\/servers\/([a-z0-9-]+)\/(access|credential)$/.exec(path);
+    if (mcpTagMatch && mcpTagMatch[2] === "access" && method === "PUT") {
+      const body = await readJson(req);
+      const access = body["access"];
+      if (access !== "read" && access !== "write") throw new HttpError(400, "access must be read or write.");
+      const server = setMcpToolAccess(dcfg.dataDir, mcpTagMatch[1]!, typeof body["toolName"] === "string" ? body["toolName"] : "", access);
+      if (!server) throw new HttpError(404, "No such server or tool.");
+      return json(res, 200, { server });
+    }
+    if (mcpTagMatch && mcpTagMatch[2] === "credential" && (method === "PUT" || method === "DELETE")) {
+      const token = method === "PUT" ? (await readJson(req))["token"] : null;
+      if (method === "PUT" && typeof token !== "string") throw new HttpError(400, "Send the token as text.");
+      try {
+        const server = await setMcpCredential(dcfg.dataDir, mcpTagMatch[1]!, token as string | null);
+        return json(res, 200, { server });
+      } catch (e) {
+        throw new HttpError(400, scrubForError(e instanceof Error ? e.message : "Could not save the credential.", [typeof token === "string" ? token : null]));
+      }
     }
 
     if (path === "/api/mcp-hub/call" && method === "POST") {
@@ -1888,6 +2024,11 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         : {};
       if (!serverId || !toolName) throw new HttpError(400, "serverId and toolName are required.");
       try {
+        const target = listExternalMcpServers(dcfg.dataDir).find((x) => x.id === serverId);
+        if (!mcpToolIsReadOnly(dcfg.dataDir, serverId, toolName) && !confirmGate(res, body, {
+          action: "mcp", what: `Call the tool ${toolName} (not marked read only)`,
+          where: target ? `MCP server ${target.name}: ${target.url ?? [target.command, ...(target.args ?? [])].join(" ")}` : serverId, sends: args ?? {},
+        })) return;
         return json(res, 200, { ok: true, result: await callExternalMcpTool(dcfg.dataDir, serverId, toolName, args) });
       } catch (e) {
         throw new HttpError(400, e instanceof Error ? e.message : "External MCP tool call failed.");
@@ -2022,6 +2163,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const title = typeof body["title"] === "string" ? body["title"].trim() : undefined;
       const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
       if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      if (!confirmGate(res, body, { action: "notebooklm", what: "Send a repository source pack to NotebookLM", where: "your configured NotebookLM bridge", sends: { snapshotId, title, compareBranch, note: "The masked Markdown source pack of this snapshot" } })) return;
       try {
         return json(
           res,
@@ -2126,6 +2268,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const title = typeof body["title"] === "string" ? body["title"].trim() : undefined;
       const compareBranch = typeof body["compareBranch"] === "string" ? body["compareBranch"].trim() : undefined;
       if (!snapshotId) throw new HttpError(400, "snapshotId is required.");
+      if (kpSyncMatch[1] !== "repomix-bundle" && !confirmGate(res, body, { action: `knowledge:${kpSyncMatch[1]}`, what: "Send a repository snapshot to a knowledge provider", where: `the provider ${kpSyncMatch[1]} as configured under Plugins`, sends: { snapshotId, title, compareBranch, note: "The masked content of this snapshot" } })) return;
       try {
         return json(
           res,
@@ -2300,6 +2443,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         ...(suiteId ? { suiteId } : {}),
         ...(inlineSuite ? { suite: { ...inlineSuite, description: "", selectors: inlineSuite.selectors ?? {} } } : {}),
       };
+      if (!confirmGate(res, body, { action: "app-mcp-run", what: "Run a UI test suite that clicks and types in the target app", where: "the connected target app", sends: runInput })) return;
       if (body["stream"] === false) {
         try {
           return json(res, 200, await runAppMcpQaSuite(dcfg, runInput));
@@ -2331,6 +2475,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       const checkDiagnostics = body["checkDiagnostics"] !== false;
       const captureScreenshots = body["captureScreenshots"] !== false;
       if (!serverId) throw new HttpError(400, "serverId is required.");
+      if (!confirmGate(res, body, { action: "app-mcp-autonomous", what: "Let REO click through the target app on its own", where: `the target app server ${listExternalMcpServers(dcfg.dataDir).find((x) => x.id === serverId)?.name ?? serverId}`, sends: { goal, maxSteps, safeMode, includeInputs, useModel } })) return;
       const ctrl = new AbortController();
       res.on("close", () => { if (!res.writableEnded) ctrl.abort(); });
       res.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
@@ -2491,6 +2636,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
   // Close the index handle with the server.
   server.on("close", () => { try { cached?.db.close(); } catch { /* already closed */ } cached = null; });
   // Closing the server stops every mission and declines every waiting card.
-  server.on("close", () => { missions.cancelAll(); approvals.declineAll(); });
+  server.on("close", () => { missions.cancelAll(); approvals.declineAll(); scheduler.stop(); });
+  server.on("listening", () => scheduler.start());
   return server;
 }

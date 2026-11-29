@@ -50,6 +50,14 @@ export function previewOf(name: string, text: string): TablePreview | JsonPrevie
   return null;
 }
 
+/** The kind a chosen file will most likely have, from its name, before the engine has read it. */
+export function kindOfName(name: string): "text" | "pdf" | "docx" | "image" | "other" {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  if (ext === "pdf" || ext === "docx") return ext;
+  if (/^(png|jpe?g|gif|webp|bmp)$/.test(ext)) return "image";
+  return /^(txt|md|markdown|log|csv|tsv|json|ya?ml|toml|xml|ts|tsx|js|jsx|mjs|cjs|py|java|rs|go|cs|css|html?|sql|sh|ps1|bat|c|h|cpp|rb|php)$/.test(ext) ? "text" : "other";
+}
+
 /** What kind of file this looks like and, when REO cannot tell what to do with it, the one question to ask. */
 export function triage(f: { name: string; kind?: string; status?: string }): { what: string; question?: string; choices?: string[] } {
   const ext = /\.([a-z0-9]+)$/i.exec(f.name)?.[1]?.toLowerCase() ?? "";

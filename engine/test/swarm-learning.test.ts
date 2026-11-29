@@ -182,7 +182,7 @@ test("4. REO creations: custom agents, composite tools, and generated skills", a
   }
 });
 
-test("5. Self-learning weights, feedback, lesson promotion, and bounded auto-creation", () => {
+test("5. Self-learning weights, feedback, lesson promotion, and bounded auto-creation", async () => {
   const { dir, cfg } = makeTempCfg();
   try {
     const opts = {
@@ -218,6 +218,9 @@ test("5. Self-learning weights, feedback, lesson promotion, and bounded auto-cre
     // maybeSelfCreate synthesizes 1 composite tool on >=3 repeated runs
     const created = maybeSelfCreate(cfg, { agents: ["perf", "security"], tools: ["qa_k6_smoke_load", "sec_semgrep_scan"] });
     assert.equal(created?.kind, "tool");
+    // Made by REO on its own: it waits for the owner and does not run before approval.
+    assert.equal(listCompositeTools(cfg.dataDir).find((t) => t.id === created!.id)?.status, "proposed");
+    await assert.rejects(() => runCompositeTool(cfg, created!.id, {}), /approval/);
     assert.equal(listCompositeTools(cfg.dataDir).filter((t) => t.origin === "self-learning").length, 1);
 
     // Cap enforcement check: MAX_SELF_CREATED stops additional creations once reached

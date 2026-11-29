@@ -12,13 +12,30 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maskOutgoing } from "../mask/mask.ts";
+import { overlapRatio } from "../vault/hygiene.ts";
 import { PRODUCT_NAME } from "../brand.ts";
+import { saveRestorePoint } from "../safety/restore-points.ts";
 
 /** A short list a person can still read in one screen, and a bounded cost on every chat call. */
 export const MAX_MEMORIES = 40;
 export const MAX_MEMORY_CHARS = 300;
 /** The most characters of memory put into one chat prompt. Newest entries are kept first. */
 export const MEMORY_PROMPT_CHARS = 1500;
+
+/** A new memory that shares this much of the shorter one's words with a stored one is flagged before saving. */
+export const MEMORY_DUPLICATE_OVERLAP = 0.8;
+/** Very short memories are not compared: a few shared words would match by chance. */
+export const MEMORY_MIN_WORDS_TO_COMPARE = 4;
+const wordsOf = (s: string): Set<string> => new Set(s.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+
+export function similarMemory(entries: MemoryEntry[], text: string): MemoryEntry | null {
+  const words = wordsOf(text);
+  if (words.size < MEMORY_MIN_WORDS_TO_COMPARE) return null;
+  return entries.find((e) => {
+    const other = wordsOf(e.text);
+    return other.size >= MEMORY_MIN_WORDS_TO_COMPARE && overlapRatio(words, other) >= MEMORY_DUPLICATE_OVERLAP;
+  }) ?? null;
+}
 
 export interface MemoryEntry { id: string; text: string; created: string; updated: string }
 
@@ -41,6 +58,7 @@ export function listMemory(dataDir: string): MemoryEntry[] {
 function write(dataDir: string, entries: MemoryEntry[]): void {
   const f = fileOf(dataDir);
   mkdirSync(join(dataDir, "memory"), { recursive: true });
+  saveRestorePoint({ dataDir, vaultDir: dataDir }, "memory", f, "Before memory changed");
   const tmp = `${f}.tmp`;
   writeFileSync(tmp, JSON.stringify(entries, null, 2));
   renameSync(tmp, f);
@@ -57,15 +75,18 @@ export function memoryProblem(text: string): string | null {
   return null;
 }
 
-export type MemoryResult = { ok: true; entry: MemoryEntry } | { ok: false; error: string };
+/** `similar` is set when nothing was saved because a stored memory says nearly the same; the owner decides. */
+export type MemoryResult = { ok: true; entry: MemoryEntry } | { ok: false; error: string; similar?: MemoryEntry };
 
-export function addMemory(dataDir: string, text: string, now: Date = new Date()): MemoryResult {
+export function addMemory(dataDir: string, text: string, now: Date = new Date(), opts: { allowSimilar?: boolean } = {}): MemoryResult {
   const problem = memoryProblem(text);
   if (problem) return { ok: false, error: problem };
   const t = text.replace(/\s+/g, " ").trim();
   const all = listMemory(dataDir);
   const dup = all.find((e) => e.text.toLowerCase() === t.toLowerCase());
   if (dup) return { ok: true, entry: dup };
+  const close = opts.allowSimilar ? null : similarMemory(all, t);
+  if (close) return { ok: false, similar: close, error: `Not saved yet: REO already remembers something close to it: "${close.text}". Edit that one, or add yours anyway, in Settings > Memory.` };
   if (all.length >= MAX_MEMORIES) return { ok: false, error: `Memory is full (${MAX_MEMORIES}). Delete one in Settings > Memory first.` };
   const ts = now.toISOString();
   const entry: MemoryEntry = { id: randomBytes(8).toString("hex"), text: t, created: ts, updated: ts };

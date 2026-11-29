@@ -1,6 +1,7 @@
 // Unified dispatcher for executing SPIL REO's Wave 1-3 QA, QE, Security, Visual, A11y, and API tools.
 
 import type { GuardConfig } from "../types.ts";
+import { ConfirmationRequired, toolNeedsConfirmation } from "../safety/confirm.ts";
 import { composioExecuteAction, composioListConnections } from "../plugins/composio.ts";
 import { callExternalMcpTool } from "../plugins/mcp-hub.ts";
 import { buildNotebookLmSourcePack, syncSnapshotToNotebookLm } from "../plugins/notebooklm.ts";
@@ -21,7 +22,11 @@ export async function executeReoTool(
   cfg: GuardConfig,
   toolId: string,
   args: Record<string, unknown> = {},
+  /** `confirmed` is set only by an HTTP route that has just consumed the owner's one-time confirmation. */
+  opts: { confirmed?: boolean } = {},
 ): Promise<unknown> {
+  // A composite is judged step by step; everything else is checked here, whoever calls.
+  if (!opts.confirmed && !toolId.startsWith("reo_") && toolNeedsConfirmation(cfg.dataDir, toolId, args)) throw new ConfirmationRequired(toolId);
   switch (toolId) {
     case "qa_a11y_tree_snapshot":
       return qaA11yTreeSnapshot(cfg, {
@@ -207,7 +212,7 @@ export async function executeReoTool(
       }
       if (toolId.startsWith("reo_")) {
         const { runCompositeTool } = await import("../agents/creations.ts");
-        return runCompositeTool(cfg, toolId, args);
+        return runCompositeTool(cfg, toolId, args, opts);
       }
       throw new Error(`Unsupported or unknown Wave 1-3 tool: ${toolId}`);
   }

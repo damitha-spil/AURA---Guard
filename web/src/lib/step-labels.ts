@@ -36,3 +36,18 @@ export function friendlyStep(label: string): string {
 }
 
 export const stepText = (label: string, technical: boolean): string => (technical ? label : friendlyStep(label));
+
+const KEY = "reo.steps.technical";
+const listeners = new Set<() => void>();
+/** So every list on screen follows the one switch. */
+export function onTechnicalChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+export function readTechnical(): boolean {
+  try { return globalThis.localStorage?.getItem(KEY) === "1"; } catch { return false; }
+}
+export function writeTechnical(on: boolean): void {
+  try { globalThis.localStorage?.setItem(KEY, on ? "1" : "0"); } catch { /* private mode */ }
+  for (const fn of listeners) fn();
+}

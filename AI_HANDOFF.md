@@ -6,6 +6,81 @@
 
 ---
 
+## Commit and push of chat, schedule, safety and export work, 2026-11-29 (Claude, main session)
+
+- **Checks:** both `tsc` checks exit 0; `npm run web:build` built. **`npm test` not run.** Pattern scan of added lines found only example.com test addresses.
+- **Next:** restart the engine, try the new screens, run `npm test`.
+- **Open:** Full QA's own MCP connection does not send a saved credential; outside coding workers need an owner decision and an ADR; no real PDF export.
+
+---
+
+## Phase D2 to D4: proposed step lists, restore points, MCP read tag and credential; D5 not built, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** D2: a successful agent run whose every tool step was list_dir, read_file or find_text (at least two, nothing failed, nothing created) is turned into a step list by fixed rules, saved as proposed; it runs only after Approve under Repeated steps, where it can also be discarded. D3: a copy is kept before REO overwrites or deletes a generated skill, changes a note's status or rewrites memory; 50 kept; list and confirmed restore under QA Harness > Checkpoints; only REO's vault, generated-skills and memory folders. D4: each MCP tool can be marked read only by the owner (unmarked tools ask before every call), and an HTTP or SSE server can have a bearer token kept only in the encrypted key store, sent over https or to this computer only, with redirects refused, and dropped when the address changes. D5, outside coding workers: not built, on purpose; it conflicts with AGENTS.md and needs a separate owner decision and an ADR.
+- **Files:** engine/src/steps/store.ts, engine/src/chat/{agent-loop,answer,memory}.ts, engine/src/safety/restore-points.ts, engine/src/agents/creations.ts, engine/src/rules/manage.ts, engine/src/plugins/mcp-hub.ts, engine/src/server/server.ts, web/src/components/app/{saved-steps,restore-points,mcp-access}.tsx, web/src/views/{Harness,Plugins}View.tsx, engine/test/restore-steps-mcp.test.ts
+- **Decided:** No model distils procedures. Runs with git, defect or web steps give no proposal, because there is no exact repeatable line for them. Open: Full QA's own MCP connection (qa/full-qa.ts) does not send a saved credential.
+- **Checks:** Both tsc checks exit 0. npm run web:build: built. git diff --check: only line-ending warnings. No inline style attribute or raw HTML in the new web files. Tests not run.
+- **Not verified:** Everything in the running app; an authenticated MCP server; saving a token in the real Windows key store.
+
+---
+
+## Phase D1: Excel, Word and CSV downloads, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** Added XLSX and DOCX writers using only node:zlib, and POST /api/export for the QA bug sheet (Excel, Word, CSV, on a run's panel), the defect report (Excel, Word, on Defects) and one chat answer (Word, under the answer). All text is masked; cells are text and formula starts are neutralised; a copy is saved under .artifacts/exports and the screen shows the path. No PDF writer: a dependency-free one would garble non-Latin text, so the HTML report stays and its buttons now say it is printable (print to PDF). Registry wording that claimed PDF export was corrected. No PPTX.
+- **Files:** engine/src/util/ooxml.ts, engine/src/reports/export.ts, engine/src/server/server.ts, engine/src/{agents,tools}/registry.ts, web/src/components/app/export-buttons.tsx, web/src/views/{Defects,Runs,Workspace}View.tsx, engine/test/export.test.ts
+- **Decided:** No PDF library and no hand-made PDF.
+- **Checks:** Both tsc checks exit 0. npm run web:build: built. docx() and xlsx() were each called once from node and returned bytes. Tests not run.
+- **Not verified:** The files were not opened in Excel or Word; the buttons were not used in the running app.
+
+---
+
+## Phase D0: safety gaps closed, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** Verified the audit's four findings in code, then fixed them. (a) The Teams payload now goes through the mask; a secret blocks the send. (b) csvCell (new util/csv.ts, the only CSV writer) puts an apostrophe before cells that start with =, +, -, @, tab or CR. (c) The engine now requires the owner's confirmation: a one-time token (5 minutes) bound to the action, arguments and destination, and a dialog showing what goes where. Covered: Composio, MCP hub calls of tools not marked read only, n8n, Teams, /api/reo/tools/run for any tool not read only, NotebookLM and knowledge-provider sends, app-MCP suite and autonomous runs. executeReoTool refuses unconfirmed actions for every other caller, so MCP callers and composite steps cannot self-approve; the MCP n8n tool and the typed /n8n trigger line now refuse. (d) Composite tools and agents REO makes on its own start as proposed and run only after Approve on the Agents page; existing ones keep their stored state and the page says so. Re-probing or re-pointing an MCP server drops read tags that no longer apply.
+- **Files:** engine/src/safety/confirm.ts, engine/src/util/csv.ts, engine/src/{qa/defects,tools/execute,tools/native/chat,agents/creations,plugins/mcp-hub,mcp/server,server/server}.ts, web/src/lib/confirmed-post.ts, web/src/components/app/confirm-send.tsx, web/src/App.tsx, web/src/views/{Defects,Plugins,RepoLibrary,QaLab,Agents}View.tsx, engine/test/{confirm,swarm-learning}.test.ts
+- **Decided:** Unknown tools need confirmation. A server's own read-only hint is not trusted; only the owner's tag counts. Limit: a program holding the app's own session cookie can ask for a token and answer it, because the engine cannot tell it from the window. Full QA started from chat keeps its own rule (ADR-002) and was not changed.
+- **Checks:** Both tsc checks exit 0. npm run web:build: built (it reported 118 minutes once; cause not known). Tests not run. No existing test was found that calls a newly gated path; ones that could still be affected: swarm-learning.test.ts (assertion added), agent-loop.test.ts (role passes are narrower now), mcp.test.ts and n8n-integration.test.ts (tool lists and parsing only).
+- **Not verified:** The dialog and every gated button in the running app; no real outbound send was made.
+
+---
+
+## Phase C: schedules and job limits (C2, C3); no PPTX export, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** Plain-words schedules: type a phrase, see what REO understood, then save. Settings > Quality work > Schedules lists, pauses and deletes them. They run only while the engine runs (said on screen), skip missed times, install nothing in Windows, and can only run jobs that are in a fixed table and also pass the unattended read-only list. No model is called. Limits: per-schedule time limit and output cap, one scheduled run at a time through the engine's heavy-job lock, no overlap, failures and time-outs shown with the masked end of the output. Owner decision: no PowerPoint (PPTX) export; none was built and no button was added. Reading attached PPTX files is unchanged.
+- **Files:** engine/src/schedule/{parse,scheduler}.ts, engine/src/server/server.ts, web/src/views/SchedulesView.tsx, web/src/App.tsx, engine/test/schedule.test.ts
+- **Decided:** Command schedules only. Scheduled missions were not built, because every mission calls a model; so there is no switch to enable model use.
+- **Checks:** Both tsc checks exit 0. npm run web:build: built. Tests not run.
+- **Not verified:** A schedule firing in a running engine; the screen.
+
+---
+
+## Phase C: delegation rules and knowledge rules (C4, C1), 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** C4 fixed a real gap: a role pass got its role's whole read list even when the parent's tool set was narrower. It now gets only tools in both sets, never run_agent, ask_user or update_todos, and its prompt lists only those. Count caps already existed. C1: a memory close to a stored one is not saved until the owner confirms (Settings > Memory, Add anyway); a new proposed note that looks like an existing one is saved with a Possible duplicate line; requests asked 3 or more times are counted from saved chats (masked, no model) and offered as a saved prompt in the empty chat.
+- **Files:** engine/src/chat/{agent-loop.ts (rolePassTools),repeats.ts,memory.ts}, engine/src/vault/{hygiene,new}.ts, engine/src/server/server.ts, web/src/components/app/{memory-settings,composer-extras}.tsx, web/src/views/WorkspaceView.tsx, engine/test/chat-ui-wiring.test.ts
+- **Decided:** Flag rather than merge, so no text is ever lost without the owner. Repeats suggest a saved prompt only, because saved steps can only come from a passed QA run.
+- **Checks:** Both tsc checks exit 0. npm run web:build: built. Tests not run.
+- **Not verified:** Running app; the overlap thresholds on real data.
+
+---
+
+## Unfinished chat and UI items wired, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** Added the skill picker (chip, cleared per chat), context estimate, to-do panel, clickable clarifying choices (also after reload), slow-reply notice, friendly step names with a Technical details switch, CSV/JSON preview and the question for an unclear attached file, the first-run checklist, and the Work items page under Settings > Quality work and the command palette. Engine: skill text is now masked before it is capped and a left-out skill is shown as a step; a todos stream event; a mission keeps its clarifying question. Already wired and left as they were: streaming delta, approval cards, created-item links, missions, memory settings, PR changes and work item links, reo-card cards with chart and diagram.
+- **Files:** web/src/components/app/composer-extras.tsx, web/src/lib/slow-notice.ts, web/src/views/WorkspaceView.tsx, web/src/App.tsx, web/src/components/app/{execution-chain,chat-extras,attachments}.tsx, web/src/lib/{preview,step-labels}.ts, engine/src/roles/skills.ts (pickedSkillPrompt), engine/src/server/server.ts, engine/test/chat-ui-wiring.test.ts
+- **Decided:** A clicked choice is always sent as a chat message: it can never start a command, swarm or creation, and choices written by the model are sent with mode ask so they cannot start Full QA or the QA agent.
+- **Checks:** npx tsc -p engine --noEmit: exit 0. npx tsc -p engine/tsconfig.test.json --noEmit: exit 0. npm run web:build: built (chunk size warning only). Tests written, not run.
+- **Not verified:** None of these were seen in the running app.
+
+---
+
+## Resuming the unfinished chat and UI items, 2026-11-29 (Claude, main session)
+
+- **Audit:** engine `tsc --noEmit` exit 0 and `npm run web:build` built; tree was clean. Not imported anywhere: `web/src/lib/context-meter.ts`, `web/src/lib/preview.ts`, `web/src/lib/step-labels.ts`, `web/src/components/app/onboarding.tsx`, `web/src/views/WorkItemsView.tsx`. No skill picker or slow-request notice found. To-do list and clarify choices: engine side present, UI to be confirmed.
+- **Next:** one Sonnet agent wires and builds these. Tests are not run (not cleared by the owner).
+
+---
+
 ## Fixes after the first live Full QA run, 2026-11-29 (Claude)
 
 - Owner's run fq-mx0xkfho-e24384: 433 passed, 4 failed. Fixed: "home" and "#/home" counted as two pages, which filled the route limit before the settings pages; sidebar and chat history were re-clicked (new `qa-focus.ts`: one sample per list, sidebar once per run); QA Lab autonomous never changed page and stopped at 25 steps (now walks pages, up to 150); sign-in now pauses for the owner and continues; Cua is found in its install folder when PATH is stale; CDP defaults to the dev:qa port.

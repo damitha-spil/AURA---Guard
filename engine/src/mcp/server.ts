@@ -28,7 +28,8 @@ import { recommendDurableConstraint } from "../qe/constraints.ts";
 import { analyzeRefinementAndKbDrift } from "../qe/refine.ts";
 import { analyzeCommitTrajectory } from "../qe/trajectory.ts";
 import { getSkill, listSkills } from "../roles/skills.ts";
-import { n8nListExecutions, n8nListWorkflows, n8nTriggerWebhook } from "../plugins/n8n.ts";
+import { n8nListExecutions, n8nListWorkflows } from "../plugins/n8n.ts";
+import { REFUSED_UNCONFIRMED } from "../safety/confirm.ts";
 import { generatedSkillsDir, runCompositeTool } from "../agents/creations.ts";
 import { executeReoTool } from "../tools/execute.ts";
 import type { Audience, DocKind, GuardConfig } from "../types.ts";
@@ -420,18 +421,8 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
         method: z.enum(["GET", "POST"]).optional(),
       },
     },
-    async ({ pathOrUrl, payload, method }) => {
-      try {
-        const res = await n8nTriggerWebhook(resolveCfg().dataDir, {
-          pathOrUrl,
-          ...(payload ? { payload } : {}),
-          ...(method ? { method } : {}),
-        });
-        return text(JSON.stringify(res, null, 2));
-      } catch (e) {
-        return text(`Error: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    },
+    // An MCP caller cannot confirm for the owner, so nothing is sent from here.
+    async () => text(`Error: ${REFUSED_UNCONFIRMED}`),
   );
 
   const registerReo = (

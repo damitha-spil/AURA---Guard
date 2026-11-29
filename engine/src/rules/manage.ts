@@ -2,6 +2,7 @@
 // it edits only `status` and `reviewed` in the frontmatter and nothing else.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { saveRestorePoint } from "../safety/restore-points.ts";
 import { join } from "node:path";
 import type { Note, NoteStatus } from "../types.ts";
 import { splitFrontmatter } from "../vault/frontmatter.ts";
@@ -147,6 +148,7 @@ export function setNoteStatus(cfg: StatusDirs, id: string, to: "active" | "depre
   const v = validateMeta(sp.data, note.file);
   if (!v.meta) return fail("invalid", `the edited note would fail validation: ${v.problems[0]?.message}`);
   if (edited.changes.length === 0) return { ok: true, changes: [], from, to };
+  if (cfg.dataDir) saveRestorePoint({ dataDir: cfg.dataDir, vaultDir: cfg.vaultDir }, "vault", path, "Before a note's status changed");
   writeFileSync(path, edited.text);
   if (cfg.dataDir) writeAudit(cfg.dataDir, { id, from, to, via: opts.via ?? "cli" });
   return { ok: true, changes: edited.changes, from, to, snapshot: { id, file: note.file, from, to, before: text, after: edited.text } };

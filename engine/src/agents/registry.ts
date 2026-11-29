@@ -213,8 +213,8 @@ export const PREBUILT_AGENTS: readonly SubAgentSpec[] = [
   {
     id: "report",
     name: "Defect & Report Agent",
-    role: "Triage, PDF Reports & Teams Dispatch",
-    description: "Deduplicates defects by SHA-256 fingerprint, builds branded SPIL REO PDF reports, and dispatches to engineers on Teams.",
+    role: "Triage, Reports & Teams Dispatch",
+    description: "Deduplicates defects by SHA-256 fingerprint, builds branded SPIL REO reports (printable HTML, Excel, Word), and dispatches to engineers on Teams when the owner confirms.",
     defaultSkills: ["qa-bug-sheet", "qa-triage", "qa-evidence", "qa-n8n-automation"],
     allowedTools: ["qa_bug_sheet", "export_defect_pdf", "notify_teams", "n8n_list_workflows", "n8n_list_executions", "n8n_trigger_webhook"],
     riskTier: "external_notify",

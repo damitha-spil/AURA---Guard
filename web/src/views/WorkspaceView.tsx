@@ -70,6 +70,13 @@ import { AgentSwarm, type SwarmState } from "@/components/app/agent-swarm";
 import { isSwarmMission } from "@/lib/chat-route";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/lib/appearance";
+import { ClarifyChoices, ContextMeter, RepeatSuggestion, SkillPicker, SlowNotice, TodoPanel } from "@/components/app/composer-extras";
+import type { Activity, Clarify, PickedSkill, Todo } from "@/components/app/composer-extras";
+import { OnboardingChecklist } from "@/components/app/onboarding";
+import { ExportButtons } from "@/components/app/export-buttons";
+import { meter } from "@/lib/context-meter";
+import { kindOfName, triage } from "@/lib/preview";
+import { friendlyStep } from "@/lib/step-labels";
 import { BASIC_COMMANDS, SLASH_MENU, isRunnerCommand, slashName } from "@/lib/slash";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, apiUpload, streamNdjson } from "@/lib/api";
 
@@ -105,6 +112,8 @@ interface ChatMsg {
   approvals?: ApprovalInfo[];
   /** Items REO created in its own data for this reply. */
   created?: CreatedInfo[];
+  /** A clarifying question with clickable choices (stored, so it survives a reload). */
+  needsInput?: Clarify;
   /** Full QA card: live state, or the stored result of a finished run (after a reload). */
   fullQa?: FqView | FqResult;
   /** Marks the reply of a run started in this window, so updates reach only that bubble. */
@@ -194,6 +203,7 @@ export function WorkspaceView({
   onOpenDefects,
   onOpenView,
   openRequest,
+  onOpenSettings,
 }: {
   initialPrompt?: string;
   routeNotice?: string;
@@ -207,6 +217,7 @@ export function WorkspaceView({
   onOpenView?: (view: string) => void;
   /** A chat picked outside this page (command palette). `n` changes on each pick. */
   openRequest?: { id: string; n: number };
+  onOpenSettings: (tab: string) => void;
 }) {
   const [chats, setChats] = React.useState<ChatSummary[]>([]);
   const [chatsLoaded, setChatsLoaded] = React.useState(false);
@@ -267,6 +278,33 @@ export function WorkspaceView({
   const busyRef = React.useRef(false);
   busyRef.current = busy;
   const endRef = React.useRef<HTMLDivElement | null>(null);
+  // One skill at a time, for the chat on screen only.
+  const [skill, setSkill] = React.useState<PickedSkill | null>(null);
+  const [todos, setTodos] = React.useState<Todo[]>([]);
+  const [memoryChars, setMemoryChars] = React.useState(0);
+  const activity = React.useRef<Activity>({ at: 0, step: "" });
+  React.useEffect(() => {
+    if (!active || busy) return;
+    let stop = false;
+    void apiGet<{ entries?: { text: string }[] }>("/api/memory").then((r) => {
+      if (!stop && r.ok) setMemoryChars((r.data.entries ?? []).reduce((n, e) => n + e.text.length + 3, 0));
+    });
+    return () => { stop = true; };
+  }, [active, busy]);
+  const loadTodos = React.useCallback(async (id: string) => {
+    const r = await apiGet<{ items?: Todo[] }>(`/api/chats/${id}/todos`);
+    if (r.ok && activeRef.current === id) setTodos(r.data.items ?? []);
+  }, []);
+  React.useEffect(() => {
+    if (activeId && !busy) void loadTodos(activeId);
+  }, [activeId, busy, loadTodos]);
+  async function saveTodos(items: Todo[]) {
+    const id = activeRef.current;
+    if (!id) return;
+    const r = await apiPut<{ items: Todo[] }>(`/api/chats/${id}/todos`, { items });
+    if (!r.ok) return void toast.error(r.error || "Could not change the list.");
+    if (activeRef.current === id) setTodos(r.data.items ?? []);
+  }
   const isXl = useIsXl();
 
   const refreshBrain = React.useCallback(async () => {
@@ -324,6 +362,8 @@ export function WorkspaceView({
       setFindOpen(false);
       setFindQuery("");
       recall.current = null;
+      setSkill(null);
+      setTodos([]);
     }
     activeRef.current = id;
     setActiveId(id);
@@ -402,6 +442,8 @@ export function WorkspaceView({
       if (stop) return;
       const running = (r.ok ? r.data.missions || [] : []).filter((m) => m.status === "running");
       setMissionList(running);
+      // A mission has no stream, so its to-do list is read again while it runs.
+      if (running.length) void loadTodos(activeId);
       const now = new Set(running.map((m) => m.id));
       const ended = [...seenRunning.current].some((id) => !now.has(id));
       seenRunning.current = now;
@@ -415,14 +457,17 @@ export function WorkspaceView({
   }, [activeId, missionTick]);
 
   const runPrompt = React.useCallback(
-    async (text: string, files?: AttachmentInfo[], opts?: { mission?: boolean }) => {
+    async (text: string, files?: AttachmentInfo[], opts?: { mission?: boolean; choice?: "agent" | "qa" }) => {
       const q = text.trim();
       const withFiles = !!files?.length;
       if ((!q && !withFiles) || busy) return;
       recall.current = null;
 
+      // A clicked choice is only ever a chat message: its words may come from a model, so they never start a command, a swarm or a creation.
+      const choice = opts?.choice;
+
       // 1. Live swarm steering while an active swarm mission is already running
-      if (activeMissionId && !withFiles) {
+      if (activeMissionId && !withFiles && !choice) {
         const isSteer = /^(stop|cancel|abort|skip\s+[a-z0-9_-]+)\b/i.test(q) || /@[a-z0-9-]+/i.test(q);
         if (isSteer) {
           setMessages((prev) => [...prev, { role: "user", text: q }]);
@@ -442,7 +487,7 @@ export function WorkspaceView({
       }
 
       // 2. Natural-language asset creation: "create an agent / tool / skill ..."
-      const createMatch = withFiles ? null : /^(?:create|make|build)\s+(?:an?\s+)?(agent|tool|skill)\s+([\s\S]+)$/i.exec(q);
+      const createMatch = withFiles || choice ? null : /^(?:create|make|build)\s+(?:an?\s+)?(agent|tool|skill)\s+([\s\S]+)$/i.exec(q);
       if (createMatch) {
         const kind = createMatch[1]!.toLowerCase() as "agent" | "tool" | "skill";
         const description = createMatch[2]!.trim();
@@ -462,8 +507,8 @@ export function WorkspaceView({
 
       // 3. Multi-agent Swarm Mission (runs non-blocking so user can chat while swarm runs!)
       const name = slashName(q);
-      const runner = !withFiles && isRunnerCommand(q, runnerNames);
-      const isMission = isSwarmMission(q, { withFiles, slash: name, runner });
+      const runner = !withFiles && !choice && isRunnerCommand(q, runnerNames);
+      const isMission = !choice && isSwarmMission(q, { withFiles, slash: name, runner });
 
       if (isMission) {
         const missionId = `mission-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -605,6 +650,8 @@ export function WorkspaceView({
       let streamed = "";
       let approvals: ApprovalInfo[] = [];
       let fqView: FqView | undefined;
+      let clarify: Clarify | undefined;
+      activity.current = { at: Date.now(), step: "" };
 
       if (runner) {
         let finished = false;
@@ -612,6 +659,7 @@ export function WorkspaceView({
           "/api/command",
           { line: q, chatId: cid },
           (ev) => {
+            activity.current = { at: Date.now(), step: "running the command" };
             if (ev.type === "output") {
               output += String(ev.chunk || "");
               reply({ text: output, pending: !output });
@@ -630,8 +678,9 @@ export function WorkspaceView({
       } else if (cid) {
         await streamNdjson(
           `/api/chats/${cid}/ask`,
-          { question: q, ...(withFiles ? { attachments: files!.map((f) => f.id) } : {}), notesOnly, ...(webSearch && !notesOnly ? { webSearch: true } : {}), ...(agentOn ? {} : { agent: false }), ...(opts?.mission ? { mission: true } : {}) },
+          { question: q, ...(withFiles ? { attachments: files!.map((f) => f.id) } : {}), notesOnly, ...(webSearch && !notesOnly ? { webSearch: true } : {}), ...(agentOn ? {} : { agent: false }), ...(opts?.mission ? { mission: true } : {}), ...(skill && agentOn && !notesOnly ? { skill: skill.name } : {}), ...(choice === "agent" ? { mode: "ask" } : {}) },
           (ev) => {
+            activity.current = { at: Date.now(), step: activity.current.step };
             if (ev.type === "delta" && typeof ev.text === "string") {
               // Answer text as the model writes it (only when the backend can stream; others send it whole).
               streamed += ev.text;
@@ -642,6 +691,10 @@ export function WorkspaceView({
             } else if (ev.type === "approval" && ev.approval && typeof ev.approval === "object") {
               approvals = upsertById(approvals, ev.approval as ApprovalInfo);
               reply({ text: streamed || "Working...", pending: true, streaming: streamed !== "", approvals: [...approvals], work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
+            } else if (ev.type === "todos" && Array.isArray(ev.items)) {
+              if (here()) setTodos(ev.items as Todo[]);
+            } else if (ev.type === "needs-input" && Array.isArray(ev.options)) {
+              clarify = { question: String(ev.question || ""), options: ev.options as Clarify["options"] };
             } else if (ev.type === "mission") {
               setMissionTick((n) => n + 1);
               reply({ text: "Started as a background mission. You can open another chat or page; progress shows in this chat and under Missions, and the answer is saved here when it ends." });
@@ -651,9 +704,12 @@ export function WorkspaceView({
               const row: WorkStep = { id: String(st.id ?? ""), label: String(st.label ?? ""), status: String(st.status ?? "") };
               const at = work.findIndex((w) => w.id === row.id);
               if (at >= 0) work[at] = row; else work.push(row);
+              activity.current = { at: Date.now(), step: friendlyStep(row.label) };
               reply({ text: streamed || "Working...", pending: true, streaming: streamed !== "", approvals: [...approvals], work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
             } else if (ev.type === "answer") {
+              const ni = (ev.needsInput as Clarify | undefined) ?? clarify;
               reply({
+                ...(ni && Array.isArray(ni.options) ? { needsInput: ni } : {}),
                 text: String(ev.text || ""),
                 sources: Array.isArray(ev.sources) ? (ev.sources as ChatMsg["sources"]) : [],
                 ...(approvals.length ? { approvals } : {}),
@@ -681,7 +737,7 @@ export function WorkspaceView({
       setBusy(false);
       refreshChats();
     },
-    [busy, activeMissionId, notesOnly, webSearch, agentOn, runnerNames],
+    [busy, activeMissionId, notesOnly, webSearch, agentOn, runnerNames, skill],
   );
 
   React.useEffect(() => {
@@ -888,6 +944,19 @@ export function WorkspaceView({
 
   const typingGaze = input.trim().length > 0 ? Math.min(-0.22, -0.88 + Math.min(input.length, 90) * 0.007) : 0;
 
+  const lastMessage = messages[messages.length - 1];
+  const contextNow = meter({
+    question: typed.length,
+    history: messages.filter((m) => !m.error && !m.pending).map((m) => m.text.length),
+    // A file not read yet is counted by its size, when it is a text file.
+    attachments: [...attachments, ...messages.flatMap((m) => m.attachments ?? [])].reduce((n, a) => n + (a.chars ?? ("file" in a && a.file && kindOfName(a.name) === "text" ? a.size : 0)), 0),
+    memory: notesOnly ? 0 : memoryChars,
+    skill: skill && agentOn && !notesOnly ? skill.chars : 0,
+    modelId: brain?.picked ? brain.models.current[brain.picked] : undefined,
+  });
+  // With a file and no words yet, REO asks what to do with it when the kind of file does not say.
+  const fileAsk = !typed && attachments.length === 1 && !attachments[0]!.error ? triage({ name: attachments[0]!.name, kind: attachments[0]!.kind ?? kindOfName(attachments[0]!.name), status: attachments[0]!.status }) : null;
+
   const composer = (
     <div className="group/composer relative mx-auto w-full max-w-(--chat-width,48rem)">
       {messages.length > 0 && (
@@ -959,6 +1028,8 @@ export function WorkspaceView({
           </motion.div>
         </div>
       )}
+      <TodoPanel items={todos} disabled={busy} onChange={(items) => void saveTodos(items)} />
+      {busy && <SlowNotice activity={activity} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -1044,6 +1115,16 @@ export function WorkspaceView({
             ))}
           </div>
         )}
+        {fileAsk?.question && (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-2 text-xs">
+            <span className="text-muted-foreground">{fileAsk.what} {fileAsk.question}</span>
+            {fileAsk.choices?.map((c) => (
+              <Button key={c} type="button" variant="outline" size="sm" className="h-6 rounded-full px-2 text-[11px]" onClick={() => { setInput(c); inputRef.current?.focus(); }}>
+                {c}
+              </Button>
+            ))}
+          </div>
+        )}
         {activeMissionId && (
           <div className="mb-1.5 flex items-center justify-between gap-2 rounded-full border border-primary/30 bg-primary/5 px-3 py-1 text-xs">
             <span>Swarm running — messages steer the swarm (<code>stop</code>, <code>skip &lt;agent&gt;</code>, <code>@agent</code>) or ask a question concurrently.</span>
@@ -1093,6 +1174,7 @@ export function WorkspaceView({
             </Button>
             <SavedPrompts draft={input} onInsert={editAgain} />
             {modelPicker}
+            <SkillPicker picked={skill} disabled={!agentOn || notesOnly} onPick={setSkill} />
             <Button
               type="button"
               size="sm"
@@ -1174,6 +1256,7 @@ export function WorkspaceView({
       <p className="text-muted-foreground mt-2 text-center text-xs" title={HISTORY_NOTE}>
         Enter to send · Shift+Enter new line · Up arrow for earlier messages
       </p>
+      <ContextMeter value={contextNow} />
       {slowHint && (
         <p className="text-muted-foreground mt-1 text-center text-xs">
           {slowHint}
@@ -1328,6 +1411,8 @@ export function WorkspaceView({
               <h2 className="text-center text-3xl font-semibold tracking-tight">What should we check today?</h2>
             </div>
             {composer}
+            {active && <OnboardingChecklist onOpenSettings={onOpenSettings} />}
+            {active && <RepeatSuggestion />}
             <div className="grid gap-3 sm:grid-cols-2">
               {PRESETS.map((p, idx) => (
                 <button
@@ -1431,6 +1516,14 @@ export function WorkspaceView({
                           )}
                         </div>
                       )}
+                      {m.needsInput && !m.pending && m === lastMessage && (
+                        <ClarifyChoices
+                          ask={m.needsInput}
+                          disabled={busy || missionList.length > 0}
+                          // Choices from the agent's question have ids o0..o4; they go as a plain question. The QA agent's keep QA routing.
+                          onPick={(o) => void runPrompt(o.value, undefined, { choice: /^o\d$/.test(o.id) ? "agent" : "qa" })}
+                        />
+                      )}
                       {m.approvals?.map((a) => (
                         <ApprovalCardView key={a.id} card={a} onDecide={decideApproval} />
                       ))}
@@ -1452,6 +1545,7 @@ export function WorkspaceView({
                             <Copy />
                             Copy
                           </Button>
+                          {m.text && !m.error && <ExportButtons what="this answer" formats={["docx"]} body={{ kind: "answer", text: m.text }} />}
                         </div>
                       )}
                     </div>

@@ -1,3 +1,4 @@
+import { RestorePoints } from "@/components/app/restore-points";
 import * as React from "react";
 import {
   Activity,
@@ -565,6 +566,7 @@ export function HarnessView() {
         </TabsContent>
 
         <TabsContent value="checkpoints" className="grid gap-3">
+          <RestorePoints />
           {checkpoints.map((cp) => (
             <Card key={cp.id}>
               <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">

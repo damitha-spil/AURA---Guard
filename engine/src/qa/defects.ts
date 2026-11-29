@@ -8,6 +8,7 @@ import { join, resolve, sep } from "node:path";
 import type { GuardConfig } from "../types.ts";
 import { getQaRun } from "./harness_api.ts";
 import { maskDeep } from "./safe-out.ts";
+import { csvCell } from "../util/csv.ts";
 
 export interface DefectInput {
   journey: string;
@@ -60,11 +61,6 @@ export function fingerprintDefect(d: { journey: string; step: string; actual: st
     normalizeForFingerprint(d.actual),
   ].join("|");
   return createHash("sha256").update(canonical).digest("hex").slice(0, 12);
-}
-
-function csvCell(v: string): string {
-  const s = v.replace(/"/g, '""');
-  return `"${s}"`;
 }
 
 export function buildBugSheet(cfg: GuardConfig, runId: string): BugSheetReport | null {

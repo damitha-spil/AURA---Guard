@@ -23,9 +23,13 @@ export function MemorySettings() {
   }, []);
   React.useEffect(() => { void load(); }, [load]);
 
-  async function add() {
-    const r = await apiPost("/api/memory", { text: draft });
+  // Set when the engine found a memory close to the new one; the owner chooses.
+  const [close, setClose] = React.useState("");
+  async function add(allowSimilar = false) {
+    const r = await apiPost("/api/memory", { text: draft, ...(allowSimilar ? { allowSimilar: true } : {}) });
+    if (!r.ok && r.status === 409) return setClose(r.error || "A memory close to this one is already saved.");
     if (!r.ok) return void toast.error(r.error || "Could not remember that.");
+    setClose("");
     setDraft("");
     void load();
   }
@@ -55,9 +59,15 @@ export function MemorySettings() {
       <CardContent className="space-y-4 text-sm">
         {error && <p className="text-destructive" role="alert">{error}</p>}
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <Input value={draft} maxLength={max} onChange={(e) => setDraft(e.target.value)} placeholder="Something for REO to remember" aria-label="New memory" />
+          <Input value={draft} maxLength={max} onChange={(e) => { setDraft(e.target.value); setClose(""); }} placeholder="Something for REO to remember" aria-label="New memory" />
           <Button type="submit" disabled={!draft.trim() || (data ? data.entries.length >= data.max : false)}>Remember</Button>
         </form>
+        {close && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="min-w-0 flex-1 break-words">{close}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => void add(true)}>Add anyway</Button>
+          </div>
+        )}
         {data && <p className="text-muted-foreground text-xs">{data.entries.length} of {data.max} used. Up to {max} characters each.</p>}
         {data && data.entries.length === 0 && <p className="text-muted-foreground">Nothing is remembered yet.</p>}
         <ul className="divide-y rounded-2xl border">

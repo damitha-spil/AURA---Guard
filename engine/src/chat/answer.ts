@@ -63,6 +63,8 @@ export interface AnswerResult {
   blockedKinds?: { kind: string; count: number }[];
   /** Items agent mode created in REO's own data for this answer (follow-ups, notes, defect drafts). */
   created?: CreatedItem[];
+  /** The ordered read-only steps of a successful agent run that can be repeated without a model. */
+  trail?: { action: string; args: string[] }[];
   /** A clarifying question with clickable choices; the answer text is the question. */
   needsInput?: { question: string; options: { id: string; label: string; value: string }[] };
 }

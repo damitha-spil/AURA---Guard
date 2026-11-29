@@ -42,6 +42,18 @@ export function noteWords(n: Note): Set<string> {
   return out;
 }
 
+/** The id of a live note that says nearly the same as this text, or null. Used to flag a new proposal. */
+export function similarNoteId(notes: Note[], title: string, body: string): string | null {
+  const words = noteWords({ meta: { title }, body } as unknown as Note);
+  if (words.size < MIN_WORDS_TO_COMPARE) return null;
+  for (const n of notes) {
+    if (n.meta.status === "deprecated") continue;
+    const other = noteWords(n);
+    if (other.size >= MIN_WORDS_TO_COMPARE && overlapRatio(words, other) >= DUPLICATE_OVERLAP_THRESHOLD) return n.meta.id;
+  }
+  return null;
+}
+
 export function overlapRatio(a: Set<string>, b: Set<string>): number {
   const smaller = a.size <= b.size ? a : b;
   const other = smaller === a ? b : a;

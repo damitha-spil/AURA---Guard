@@ -19,6 +19,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, Page, PageHeader, StatCard } from "@/components/app/page";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
+import { confirmedPost } from "@/lib/confirmed-post";
+import { ExportButtons } from "@/components/app/export-buttons";
 
 interface Defect {
   id: string;
@@ -159,7 +161,7 @@ export function DefectsView() {
 
   async function sendTeams(confirmed: boolean) {
     const m = team.find((x) => x.id === memberId);
-    const r = await apiPost<{ sent: boolean; count?: number }>("/api/defects/notify-teams", {
+    const r = await confirmedPost<{ sent: boolean; count?: number }>("/api/defects/notify-teams", {
       recipientName: m?.name || "Engineering Team",
       note: teamsNote,
       ids: shareable.map((d) => d.id),
@@ -247,8 +249,9 @@ export function DefectsView() {
             </Button>
             <Button onClick={() => exportPdf(shareable)} disabled={shareable.length === 0}>
               <Download />
-              Export PDF
+              Printable report (print to PDF)
             </Button>
+            <ExportButtons what="the defect report" formats={["xlsx", "docx"]} disabled={shareable.length === 0} body={{ kind: "defects", ids: shareable.map((d) => d.id) }} />
           </>
         }
       />
@@ -549,7 +552,7 @@ export function DefectsView() {
                     Mark {st.replace("_", " ")}
                   </Button>
                 ))}
-                {!selected.sample && <Button size="sm" onClick={() => exportPdf([selected])}>Export PDF</Button>}
+                {!selected.sample && <Button size="sm" onClick={() => exportPdf([selected])}>Printable report</Button>}
               </SheetFooter>
             </>
           )}
