@@ -53,6 +53,8 @@ export interface AzureClient {
   ctx: RepoCtx;
   /** GET a path under the repository; returns parsed JSON. */
   get(path: string, query?: Record<string, string | number>): Promise<unknown>;
+  /** GET with another api-version, or a path under the project (for example policy/evaluations). */
+  getWith(path: string, query: Record<string, string | number>, o: { apiVersion?: string; project?: boolean }): Promise<unknown>;
   /** HTTP status of one cheap request (no body kept). */
   probe(): Promise<number>;
 }
@@ -114,11 +116,12 @@ export function createClient(ctx: RepoCtx, opts: ClientOpts = {}): AzureClient {
     return header;
   }
 
-  function buildUrl(path: string, query: Record<string, string | number> = {}): string {
+  function buildUrl(path: string, query: Record<string, string | number> = {}, o: { apiVersion?: string; project?: boolean } = {}): string {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) q.set(k, String(v));
-    q.set("api-version", API_VERSION);
-    return `${ctx.origin}${ctx.projectPath}/_apis/git/repositories/${encodeURIComponent(ctx.repo)}${path}?${q.toString()}`;
+    q.set("api-version", o.apiVersion ?? API_VERSION);
+    const base = o.project ? `${ctx.origin}${ctx.projectPath}/_apis` : `${ctx.origin}${ctx.projectPath}/_apis/git/repositories/${encodeURIComponent(ctx.repo)}`;
+    return `${base}${path}?${q.toString()}`;
   }
 
   async function request(url: string): Promise<{ status: number; body: unknown }> {
@@ -170,6 +173,11 @@ export function createClient(ctx: RepoCtx, opts: ClientOpts = {}): AzureClient {
     ctx,
     async get(path, query) {
       const r = await request(buildUrl(path, query));
+      if (r.status < 200 || r.status >= 300) throw new AzureError(`The server answered HTTP ${r.status}.`);
+      return r.body;
+    },
+    async getWith(path, query, o) {
+      const r = await request(buildUrl(path, query, o));
       if (r.status < 200 || r.status >= 300) throw new AzureError(`The server answered HTTP ${r.status}.`);
       return r.body;
     },

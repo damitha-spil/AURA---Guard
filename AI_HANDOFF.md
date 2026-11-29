@@ -6,6 +6,28 @@
 
 ---
 
+## Richer Pull Requests & Full-Page PR Detail (replacing side Sheet), 2026-11-30 (Antigravity)
+
+- **What:** Finished the read-only Pull Requests upgrade across backend and frontend, completely removing `PullSheet` (all callers including `PullsView` and `ReposView` now open a full-page detail view inside the main content area with sidebar preserved and `Back to list` + `Escape` restoring list search, filters, and scroll position):
+  - **Backend PR Insight & Analysis (`engine/src/prs/{model,issues,local,explain,insight,pr-diff,pr-routes}.ts`)**:
+    - Mapped Azure DevOps (`mergeStatus`) & GitHub (`mergeable`/`mergeable_state`) conflict states, reviews, build/policy checks, unresolved Azure review threads, bounded cross-PR file overlap (`MAX_OVERLAP_PULLS = 8`), and read-only local fork overlap (`bothSidesChanged` using only `cat-file` + `diff`). Unknown/unreadable sources always report `"unknown"` and never `"clean"`/`"passing"`.
+    - Deterministic offline issue analysis (`analyzeChanges`) on added lines with secret detection (values never returned) + path signals; truncated/skipped/binary diffs always mark `status: "partial"`.
+    - Added on-demand single-file diff endpoint (`GET /api/pulls/:repoId/:number/file?path=...`, `pullFileDiff`) and explicit omitted-file counts (`totalFiles`, `patchesOmittedCount`, `omittedReason`) for large PRs (e.g. 285+ files).
+    - Added `"Explain this PR"` (`GET /api/pulls/:repoId/:number/explain` deterministic summary + `POST /api/pulls/:repoId/:number/explain` requiring one-time `confirmToken` via `confirmGate`, secret blocking, masking, `auditOutgoing`, and `</pr-data>` neutralization).
+  - **Frontend (`web/src/lib/pulls.ts`, `web/src/components/app/pull-list.tsx`, `web/src/components/app/pr-detail-view.tsx`, `web/src/components/app/pr-changes-panel.tsx`, `web/src/views/PullsView.tsx`, `web/src/views/ReposView.tsx`, `web/src/App.tsx`)**:
+    - Enriched PR list rows with lazy/bounded cached `/signals` badges (conflict, checks, review, size, stale, needs attention) and quick attention filter pills + counts.
+    - Built full-page `PrDetailView` (Overview + Explain this PR, Conflicts & checks, Issues with clickable file jumps, Changes workbench) with wide side-by-side file navigator (risk-ordered, folder tree, search, filters, `Viewed` ticks, 80-file paging, on-demand per-file diff loading) stacking cleanly at `800px`.
+- **Checks:**
+  - `npx tsc -p engine --noEmit`: exit 0.
+  - `node --experimental-strip-types --test engine/test/pr-insight.test.ts engine/test/pr-detail.test.ts engine/test/prs.test.ts engine/test/pulls-api.test.ts engine/test/server.test.ts engine/test/web-safety.test.ts`: 47/47 passed.
+  - `npm run web:build`: exit 0 (`PullsView-A-rYLx_k.js` built).
+  - `git diff --check`: exit 0.
+  - Visual check (Edge via `playwright-core` on temporary config/data with fake 285-file +21,600/-10,737 PR): verified `0` `[role="dialog"]` sheets, full-page layout & stacked layout at `1900px` and `800px`, truncation notice, and Back navigation (`pr-list-1900.png`, `pr-changes-1900.png`, `pr-changes-800.png` in scratch).
+- **Not verified:** Real Azure DevOps / GitHub PR hosts (e.g. live PR `#7992`) and real AI model confirmation calls against live credentials.
+- **Next:** Reload REO and test opening a real Azure DevOps PR (such as `#7992`) to verify host merge/policy/thread/large-diff fields against live data.
+
+---
+
 ## Live Pages (`Aaryan-Kapoor/it` two-way interactive surfaces), 2026-11-30 (Antigravity)
 
 - **What:** Implemented `Aaryan-Kapoor/it`-inspired two-way interactive Live Pages natively inside SPIL REO:
@@ -53,6 +75,7 @@
 
 ## Code quality: plan and agents started, 2026-11-29 (Claude, main session)
 
+- **2C accepted** (335/335, build ok); pushed in c33044e by the owner's git user, not this session. **Running:** 2D (Haiku high), pull request screens (Sonnet).
 - **New owner request:** better Pull request detail, conflicts and issues. Sonnet agent started beside 2C.
 - **Engine bugs fixed** (wrong-branch status, partial save on cancel); tests and probes rerun. 2C running.
 - **2B accepted** (build ok; 311/312, the one failure is LivePagesView.tsx from other work in this folder). **Running:** 2C (Haiku high) and two engine bug fixes (Sonnet).

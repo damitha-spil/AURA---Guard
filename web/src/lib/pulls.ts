@@ -1,6 +1,14 @@
-// Shapes, search, sort and saved views for GET /api/pulls. Read-only.
+// Shapes, search, sort, quick filters, and insight types for Pull Requests. Read-only.
 
 export type PullState = "open" | "merged" | "closed";
+export type ConflictState = "conflicts" | "clean" | "computing" | "unknown";
+export type ReviewState = "approved" | "changes-requested" | "waiting" | "unknown";
+export type CheckResult = "passed" | "failed" | "pending" | "skipped" | "unknown";
+export type ChecksState = "failing" | "pending" | "passing" | "none" | "unknown";
+
+export type Section<T> =
+  | { available: true; value: T; truncated: boolean }
+  | { available: false; reason: string };
 
 export interface Pull {
   id: string | number;
@@ -31,6 +39,132 @@ export interface PullsReply {
   sources: PullSource[];
   pulls: Pull[];
 }
+
+export interface PrSignals {
+  conflict: ConflictState;
+  checks: ChecksState;
+  review: ReviewState;
+  size: { files: number; additions: number | null; deletions: number | null } | null;
+  lastUpdate: string | null;
+  problems: string[];
+}
+
+export interface PrDetailReply {
+  pull: Pull & { description: string; lastUpdate: string | null };
+  conflict: { state: ConflictState; hostValue: string; note: string; computedAt: string | null };
+  conflictFiles: Section<{ path: string; conflictType: string }[]>;
+  bothSides: Section<string[]>;
+  checks: Section<{
+    state: ChecksState;
+    items: { name: string; result: CheckResult; detail?: string }[];
+    sources: { name: string; ok: boolean; reason?: string }[];
+  }>;
+  threads: Section<{
+    id: number;
+    status: string;
+    file: string | null;
+    line: number | null;
+    author: string;
+    text: string;
+    publishedAt: string | null;
+  }[]>;
+  reviewers: Section<{
+    review: ReviewState;
+    items: { name: string; state: string; vote?: number; required?: boolean }[];
+  }>;
+  commits: Section<{
+    sha: string;
+    message: string;
+    author: string;
+    date: string | null;
+  }[]>;
+}
+
+export interface PrOverlapReply {
+  checked: number;
+  notChecked: number;
+  complete: boolean;
+  failed: { number: number; title: string; reason: string }[];
+  matches: { number: number; title: string; url: string | null; sharedFiles: string[] }[];
+}
+
+export interface PrIssue {
+  kind: "rule" | "signal";
+  rule: string;
+  severity: "blocker" | "risk" | "suggestion";
+  file: string | null;
+  line: number | null;
+  why: string;
+}
+
+export interface PrFileRisk {
+  path: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  additions: number | null;
+  deletions: number | null;
+  categories: string[];
+  checked: boolean;
+  notCheckedReason: string | null;
+  issues: number;
+  risk: number;
+}
+
+export interface PrAnalysisReply {
+  diff: {
+    base: string;
+    head: string;
+    additions: number;
+    deletions: number;
+    truncated: boolean;
+    source: "local" | "github-api" | "azure-api";
+    sourceNote: string;
+    totalFiles?: number;
+    patchesOmittedCount?: number;
+    omittedReason?: string | null;
+    files: {
+      path: string;
+      status: "added" | "modified" | "deleted" | "renamed";
+      additions: number | null;
+      deletions: number | null;
+      patch: string | null;
+      withheld: string | null;
+    }[];
+  };
+  report: {
+    status: "complete" | "partial";
+    partialReasons: string[];
+    checks: string[];
+    notRun: string[];
+    findings: PrIssue[];
+    files: PrFileRisk[];
+  };
+}
+
+export interface PrExplainPreviewReply {
+  summary: {
+    filesCount: number;
+    truncated: boolean;
+    additions: number;
+    deletions: number;
+    areas: { area: string; files: number; additions: number; deletions: number }[];
+    biggestFiles: { path: string; status: string; additions: number | null; deletions: number | null }[];
+    commits: string[];
+    summaryText: string;
+  };
+  omitted: string[];
+  sends: string;
+  model: string | null;
+  backendLabel: string | null;
+}
+
+export type AttentionFilter =
+  | "all"
+  | "attention"
+  | "conflicts"
+  | "failing"
+  | "waiting-review"
+  | "stale"
+  | "large";
 
 export const SORTS = [
   ["updated-new", "Updated: newest"],
@@ -85,6 +219,49 @@ export function writeViews(views: SavedView[]): boolean {
   } catch {
     return false;
   }
+}
+
+export const STALE_DAYS = 14;
+export const LARGE_FILES = 30;
+export const LARGE_LINES = 800;
+
+export function pullKey(p: Pick<Pull, "repoId" | "number">): string {
+  return `${p.repoId}#${p.number}`;
+}
+
+export function isPullStale(p: Pull, sig?: PrSignals): boolean {
+  if (p.state !== "open") return false;
+  const iso = sig?.lastUpdate ?? p.updatedAt ?? p.createdAt;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return false;
+  return (Date.now() - ms) / 86_400_000 >= STALE_DAYS;
+}
+
+export function isPullLarge(sig?: PrSignals): boolean {
+  if (!sig?.size) return false;
+  const lines = (sig.size.additions ?? 0) + (sig.size.deletions ?? 0);
+  return sig.size.files >= LARGE_FILES || lines >= LARGE_LINES;
+}
+
+export function matchesAttentionFilter(p: Pull, sig: PrSignals | undefined, f: AttentionFilter): boolean {
+  if (f === "all") return true;
+  if (f === "stale") return isPullStale(p, sig);
+  if (!sig) return false;
+  if (f === "conflicts") return sig.conflict === "conflicts";
+  if (f === "failing") return sig.checks === "failing";
+  if (f === "waiting-review") return sig.review === "waiting" || sig.review === "changes-requested";
+  if (f === "large") return isPullLarge(sig);
+  if (f === "attention") {
+    return (
+      sig.problems.length > 0 ||
+      sig.conflict === "conflicts" ||
+      sig.checks === "failing" ||
+      sig.review === "changes-requested" ||
+      isPullStale(p, sig) ||
+      isPullLarge(sig)
+    );
+  }
+  return true;
 }
 
 const changed = (p: Pull) => p.updatedAt ?? p.createdAt;

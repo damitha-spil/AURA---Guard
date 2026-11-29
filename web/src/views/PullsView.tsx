@@ -25,15 +25,20 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState, Page, PageHeader, TableSkeleton } from "@/components/app/page";
-import { PullList, PullSheet, SourceErrors } from "@/components/app/pull-list";
+import { PrDetailView } from "@/components/app/pr-detail-view";
+import { PullList, SourceErrors } from "@/components/app/pull-list";
 import { apiGet } from "@/lib/api";
 import {
   BUILT_IN,
   DEFAULT_SET,
-  SORTS,
+  matchesAttentionFilter,
+  pullKey,
   readViews,
   selectPulls,
+  SORTS,
   writeViews,
+  type AttentionFilter,
+  type PrSignals,
   type Pull,
   type PullsReply,
   type SavedView,
@@ -43,6 +48,9 @@ import {
 
 // Radix Select does not allow an empty value, so "any" needs its own marker.
 const ANY = "\u0000any";
+/** Hard cap on eager per-PR signal fetches per list render so opening PRs never floods hosts. */
+const MAX_LAZY_SIGNALS = 15;
+const SIGNAL_CONCURRENCY = 3;
 
 function Choice({
   label,
@@ -144,20 +152,43 @@ function ViewsMenu({ current, onApply }: { current: ViewSet; onApply: (s: ViewSe
   );
 }
 
-export function PullsView({ initialSource = "" }: { initialSource?: string }) {
+const ATTENTION_FILTERS: { id: AttentionFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "attention", label: "Needs attention" },
+  { id: "conflicts", label: "Conflicts" },
+  { id: "failing", label: "Failing checks" },
+  { id: "waiting-review", label: "Waiting review" },
+  { id: "stale", label: "Stale" },
+  { id: "large", label: "Large PR" },
+];
+
+export function PullsView({
+  initialSource = "",
+  initialPull = null,
+  onClearInitialPull,
+}: {
+  initialSource?: string;
+  initialPull?: { repoId: string; number: number } | null;
+  onClearInitialPull?: () => void;
+}) {
   const [set, setSet] = React.useState<ViewSet>(DEFAULT_SET);
   const [source, setSource] = React.useState(initialSource);
+  const [attention, setAttention] = React.useState<AttentionFilter>("all");
   const [request, setRequest] = React.useState({ n: 0, force: false });
   const [data, setData] = React.useState<{ state: string; reply?: PullsReply; error?: string } | null>(null);
   const [busy, setBusy] = React.useState(true);
   const [open, setOpen] = React.useState<Pull | null>(null);
+
+  const [signalsByKey, setSignalsByKey] = React.useState<Record<string, PrSignals>>({});
+  const [loadingSignals, setLoadingSignals] = React.useState<Set<string>>(() => new Set());
+
   const state = set.state;
   const forced = React.useRef(0);
+  const savedScrollTop = React.useRef(0);
 
   React.useEffect(() => {
     let cancelled = false;
     setBusy(true);
-    // Ask the engine to skip its cache only once for each press of refresh.
     const force = request.force && forced.current !== request.n;
     forced.current = request.n;
     apiGet<PullsReply>(`/api/pulls?state=${state}${force ? "&refresh=1" : ""}`).then((r) => {
@@ -165,7 +196,10 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
       setBusy(false);
       if (!r.ok || !Array.isArray(r.data.pulls) || !Array.isArray(r.data.sources)) {
         setData({ state, error: r.error || "The engine did not return pull requests." });
-      } else setData({ state, reply: r.data });
+      } else {
+        setData({ state, reply: r.data });
+        if (force) setSignalsByKey({});
+      }
     });
     return () => {
       cancelled = true;
@@ -173,13 +207,120 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
   }, [state, request]);
 
   const refresh = () => setRequest((r) => ({ n: r.n + 1, force: true }));
-  // A list fetched for another state must not appear under the new filter.
   const current = data?.state === state ? data : null;
   const reply = current?.reply;
   const sources = reply?.sources ?? [];
   const failed = sources.filter((s) => !s.ok && (!source || s.repoId === source));
   const inScope = sources.filter((s) => !source || s.repoId === source);
-  const shown = reply ? selectPulls(reply.pulls, set, source) : [];
+  const baseShown = React.useMemo(() => (reply ? selectPulls(reply.pulls, set, source) : []), [reply, set, source]);
+
+  // Handle opening a specific PR passed from another view (e.g. Repositories) as a full page
+  React.useEffect(() => {
+    if (!initialPull || !reply) return;
+    const hit = reply.pulls.find((p) => p.repoId === initialPull.repoId && p.number === initialPull.number);
+    if (hit) {
+      setOpen(hit);
+    } else {
+      setOpen({
+        id: `${initialPull.repoId}#${initialPull.number}`,
+        repoId: initialPull.repoId,
+        host: "unknown",
+        number: initialPull.number,
+        title: `${initialPull.repoId} #${initialPull.number}`,
+        author: "",
+        state: "open",
+        draft: false,
+        sourceBranch: "",
+        targetBranch: "",
+        createdAt: new Date().toISOString(),
+        updatedAt: null,
+        labels: [],
+        url: null,
+      });
+    }
+    onClearInitialPull?.();
+  }, [initialPull, reply, onClearInitialPull]);
+
+  // Bounded lazy signal loading for the top visible PR rows
+  React.useEffect(() => {
+    if (open || !baseShown.length) return;
+    const candidates = baseShown.slice(0, MAX_LAZY_SIGNALS).filter((p) => !signalsByKey[pullKey(p)]);
+    if (!candidates.length) return;
+
+    let cancelled = false;
+    let cursor = 0;
+
+    async function worker() {
+      while (!cancelled && cursor < candidates.length) {
+        const pr = candidates[cursor++]!;
+        const key = pullKey(pr);
+        setLoadingSignals((prev) => new Set(prev).add(key));
+        const r = await apiGet<PrSignals>(`/api/pulls/${encodeURIComponent(pr.repoId)}/${pr.number}/signals`);
+        if (cancelled) return;
+        setLoadingSignals((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+        if (r.ok && r.data && typeof r.data.conflict === "string") {
+          setSignalsByKey((prev) => ({ ...prev, [key]: r.data! }));
+        }
+      }
+    }
+
+    void Promise.all(Array.from({ length: Math.min(SIGNAL_CONCURRENCY, candidates.length) }, () => worker()));
+    return () => {
+      cancelled = true;
+    };
+  }, [baseShown, open, signalsByKey]);
+
+  const filterCounts = React.useMemo(() => {
+    const counts: Record<AttentionFilter, number> = {
+      all: baseShown.length,
+      attention: 0,
+      conflicts: 0,
+      failing: 0,
+      "waiting-review": 0,
+      stale: 0,
+      large: 0,
+    };
+    for (const p of baseShown) {
+      const sig = signalsByKey[pullKey(p)];
+      for (const f of ATTENTION_FILTERS) {
+        if (f.id !== "all" && matchesAttentionFilter(p, sig, f.id)) counts[f.id] += 1;
+      }
+    }
+    return counts;
+  }, [baseShown, signalsByKey]);
+
+  const shown = React.useMemo(
+    () => (attention === "all" ? baseShown : baseShown.filter((p) => matchesAttentionFilter(p, signalsByKey[pullKey(p)], attention))),
+    [baseShown, signalsByKey, attention],
+  );
+
+  function openPullPage(p: Pull) {
+    const scroller = document.querySelector("main") ?? document.documentElement;
+    savedScrollTop.current = scroller.scrollTop;
+    setOpen(p);
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector("main") ?? document.documentElement;
+      el.scrollTop = 0;
+    });
+  }
+
+  const handleBackToList = React.useCallback(() => {
+    setOpen(null);
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector("main") ?? document.documentElement;
+      el.scrollTop = savedScrollTop.current;
+    });
+  }, []);
+
+  // Render full-page PR detail directly inside main content area (sidebar stays visible, zero Sheet/modal)
+  if (open) {
+    return <PrDetailView pull={open} onBack={handleBackToList} />;
+  }
+
   const allFailed = reply !== undefined && failed.length > 0 && failed.length === inScope.length && !reply.pulls.some((p) => !source || p.repoId === source);
   const patch = (p: Partial<ViewSet>) => setSet((s) => ({ ...s, ...p }));
   const filterCount = [set.state !== "open", set.draft !== "any", set.author !== "", set.target !== ""].filter(Boolean).length;
@@ -193,7 +334,7 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
 
   return (
     <Page>
-      <PageHeader title="Pull requests" description="A read-only list from your configured repositories." />
+      <PageHeader title="Pull requests" description="Read-only pull request overview, merge conflict signals, offline checks, and full-page diffs." />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-52 flex-1">
@@ -266,6 +407,30 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
         </Button>
       </div>
 
+      {/* Summary & Quick Attention Filters */}
+      {reply && !allFailed && baseShown.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick attention filters">
+          {ATTENTION_FILTERS.map((f) => {
+            const count = filterCounts[f.id];
+            const active = attention === f.id;
+            return (
+              <Button
+                key={f.id}
+                type="button"
+                size="xs"
+                variant={active ? "default" : "outline"}
+                onClick={() => setAttention(f.id)}
+              >
+                <span>{f.label}</span>
+                <Badge variant={active ? "secondary" : "outline"} className="ml-1 h-4 px-1 text-[10px]">
+                  {count}
+                </Badge>
+              </Button>
+            );
+          })}
+        </div>
+      )}
+
       {!current && (
         <div role="status" aria-label="Loading pull requests">
           <TableSkeleton rows={5} />
@@ -308,12 +473,25 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
                   ? "The engine did not list any repository."
                   : reply.pulls.length === 0
                     ? "Nothing was returned for this state."
-                    : "Change the search, filters or source."
+                    : "Change the search, filters, quick filter, or source."
               }
-              action={retry}
+              action={
+                attention !== "all" ? (
+                  <Button variant="outline" size="sm" onClick={() => setAttention("all")}>
+                    Reset quick filter
+                  </Button>
+                ) : (
+                  retry
+                )
+              }
             />
           ) : (
-            <PullList pulls={shown} onShow={setOpen} />
+            <PullList
+              pulls={shown}
+              signalsByKey={signalsByKey}
+              loadingSignals={loadingSignals}
+              onShow={openPullPage}
+            />
           )}
           {!Number.isNaN(Date.parse(reply.checkedAt)) && (
             <p className="text-muted-foreground text-xs">
@@ -322,8 +500,6 @@ export function PullsView({ initialSource = "" }: { initialSource?: string }) {
           )}
         </>
       )}
-
-      <PullSheet pull={open} onClose={() => setOpen(null)} />
     </Page>
   );
 }
