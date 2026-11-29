@@ -123,6 +123,12 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    overflow: clip;
+  }
   body {
     @apply bg-background text-foreground;
   }

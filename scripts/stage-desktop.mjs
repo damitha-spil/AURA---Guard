@@ -28,6 +28,7 @@ const exactly = (...names) => (p) => names.includes(p);
  */
 export const RULES = [
   { dir: "engine/src", from: "code", allow: (p) => p.endsWith(".ts") },
+  { dir: "engine/fonts", from: "git", allow: (p) => /\.(ttf|txt)$/.test(p) },
   { dir: "roles", from: "git", allow: (p) => /\.(json|yaml)$/.test(p) },
   { dir: "plugin", from: "git", allow: (p) => /\.(json|md|mjs)$/.test(p) },
   { dir: "vault", from: "git", allow: (p) => /^vault\/(README\.md|_templates\/[^/]+\.md|\.obsidian\/(app|core-plugins|templates)\.json|support\/forbidden-terms\.json)$/.test(p) },
@@ -92,7 +93,7 @@ export function checkStage(dir) {
     }
     count++;
     if (!allowed(path)) bad.push(`${path}: not on the allow-list`);
-    else if (!/\.(png|ico|woff2)$/.test(path)) {
+    else if (!/\.(png|ico|woff2|ttf)$/.test(path)) {
       const text = norm(readFileSync(file, "utf8"));
       if (list.some((s) => text.includes(s))) bad.push(`${path}: holds a folder path from this PC`);
     }

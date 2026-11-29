@@ -10,7 +10,7 @@ export const GIT_TIMEOUT_MS = 20_000;
 export const GIT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
 /** The same list as in AGENTS.md. `config` is allowed only in its two reading forms below. */
-export const READ_ONLY_COMMANDS: readonly string[] = ["log", "show", "ls-files", "rev-parse", "rev-list", "cat-file", "diff", "status", "for-each-ref", "config"];
+export const READ_ONLY_COMMANDS: readonly string[] = ["log", "show", "ls-files", "ls-tree", "rev-parse", "rev-list", "cat-file", "diff", "status", "for-each-ref", "config"];
 
 export class GitError extends Error {
   tooLarge: boolean;

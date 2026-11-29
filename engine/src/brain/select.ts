@@ -8,7 +8,7 @@ import { unmask } from "../mask/mask.ts";
 import { anthropicApiBackend, antigravityCliBackend, claudeCliBackend } from "./backends.ts";
 import type { Backend, BackendOptions, BackendStatus } from "./backends.ts";
 import { createKeyStore } from "./keystore.ts";
-import { MODEL_BACKENDS } from "./models.ts";
+import { MODEL_BACKENDS, validateModelId } from "./models.ts";
 import type { ModelBackend } from "./models.ts";
 import { openAiCompatBackend } from "./openai-compat.ts";
 import { opencodeCliBackend } from "./opencode.ts";
@@ -55,10 +55,11 @@ export function buildBackends(cfg: GuardConfig, opts: SelectOptions = {}): Backe
   delete rest.secrets;
   delete rest.secretsFor;
   const settings = loadSettings(machineDataDir(cfg)).settings.providers ?? {};
+  const overrideModel = opts.model ? (() => { const v = validateModelId(opts.model); return v.ok ? v.id : ""; })() : "";
   /** The saved program path and settings folder of a CLI. A path that no longer passes the checks is not started. */
   const cli = (id: BackendId): BackendOptions => {
     const entry = settings[id] ?? {};
-    const out: BackendOptions = { ...rest, model: eff.models[id].id };
+    const out: BackendOptions = { ...rest, model: overrideModel || eff.models[id].id };
     if (entry.binaryPath && opts.launcher === undefined && opts.opencodeLauncher === undefined) {
       const launcher = binaryPathProblem(id, entry.binaryPath) ? null : { command: entry.binaryPath, prefixArgs: [] };
       if (id === "opencode-cli") out.opencodeLauncher = launcher;
@@ -69,7 +70,7 @@ export function buildBackends(cfg: GuardConfig, opts: SelectOptions = {}): Backe
     return out;
   };
   const all: Backend[] = [
-    anthropicApiBackend({ ...rest, model: eff.models["anthropic-api"].id, storedKey }),
+    anthropicApiBackend({ ...rest, model: overrideModel || eff.models["anthropic-api"].id, storedKey }),
     claudeCliBackend(cli("claude-cli")),
     antigravityCliBackend(cli("antigravity-cli")),
     opencodeCliBackend(cli("opencode-cli")),
@@ -77,7 +78,7 @@ export function buildBackends(cfg: GuardConfig, opts: SelectOptions = {}): Backe
       const secret = opts.secretsFor?.(p.id);
       const store = createKeyStore({ dataDir: machineDataDir(cfg), slot: providerSlot(p), ...(opts.env ? { env: opts.env } : {}), ...(secret ? { backend: secret } : {}) });
       return openAiCompatBackend(p, {
-        ...rest, model: eff.models[p.id].id,
+        ...rest, model: overrideModel || eff.models[p.id].id,
         storedKey: { exists: () => store.hasStored(), get: async () => (await store.resolve())?.key ?? null },
       });
     }),
