@@ -93,6 +93,7 @@ const MissionsView = React.lazy(() => import("@/views/MissionsView").then((m) =>
 const UsageView = React.lazy(() => import("@/views/UsageView").then((m) => ({ default: m.UsageView })));
 const PullsView = React.lazy(() => import("@/views/PullsView").then((m) => ({ default: m.PullsView })));
 const CodeReviewView = React.lazy(() => import("@/views/CodeReviewView").then((m) => ({ default: m.CodeReviewView })));
+const ImprovementsView = React.lazy(() => import("@/views/ImprovementsView").then((m) => ({ default: m.ImprovementsView })));
 const ReposView = React.lazy(() => import("@/views/ReposView").then((m) => ({ default: m.ReposView })));
 const RepoLibraryView = React.lazy(() => import("@/views/RepoLibraryView").then((m) => ({ default: m.RepoLibraryView })));
 const HealthView = React.lazy(() => import("@/views/HealthView").then((m) => ({ default: m.HealthView })));
@@ -114,6 +115,7 @@ const NAV_ITEMS = [
   { id: "usage", label: "Usage", icon: Gauge },
   { id: "pulls", label: "Pull requests", icon: GitPullRequest },
   { id: "code-review", label: "Code Review", icon: SearchCheck },
+  { id: "improvements", label: "Improvements", icon: Sparkles },
   { id: "workitems", label: "Work items", icon: ClipboardList },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "repos", label: "Repositories", icon: FolderGit2 },
@@ -128,7 +130,7 @@ const NAV_ITEMS = [
 type NavId = (typeof NAV_ITEMS)[number]["id"];
 
 /** The only pages in the sidebar. Settings sits at the bottom of it. */
-const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "code-review", "repos", "repo-library"];
+const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "code-review", "improvements", "repos", "repo-library"];
 
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
@@ -517,6 +519,7 @@ export function App() {
                     onOpenWorkspace={launchWorkspace}
                   />
                 )}
+                {view === "improvements" && <ImprovementsView />}
                 {view === "repos" && (
                   <ReposView
                     onOpenPulls={(repoId) => {

@@ -179,6 +179,8 @@ import { createPrRoutes } from "../prs/pr-routes.ts";
 import { browserCommand, createRepoRoutes, defaultLaunch } from "../repos/routes.ts";
 import type { RepoRouteDeps } from "../repos/routes.ts";
 import { handleCodeReviewRoute } from "./code-review-routes.ts";
+import { handleCodeQualityRoute } from "./code-quality-routes.ts";
+import { handleRsiRoute } from "./rsi-routes.ts";
 import type { ReviewProviderDeps } from "../review/providers-hub.ts";
 import { loadPrices } from "../usage/prices.ts";
 import { readUsage } from "../usage/record.ts";
@@ -411,6 +413,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     const dcfg = cfg;
     if (await repoRoutes({ req, res, path, method, cfg, complete: deps.complete, openIndex })) return;
     if (await prRoutes({ req, res, path, method, cfg })) return;
+    if (await handleCodeQualityRoute({ req, res, path, method, cfg, lock, confirmGate })) return;
     if (
       await handleCodeReviewRoute({
         req,
@@ -426,6 +429,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     ) {
       return;
     }
+    if (await handleRsiRoute({ req, res, path, method, cfg })) return;
     // Cheap liveness answer for the app's connection check: no index, files or model.
     if (path === "/api/ping" && method === "GET") return json(res, 200, { ok: true });
     if (path === "/api/health/tools" && method === "GET") {

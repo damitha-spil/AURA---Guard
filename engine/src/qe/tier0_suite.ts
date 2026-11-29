@@ -1,8 +1,9 @@
 // Wave 2 Deterministic Tier 0 Quality Engineering Suite (Zero Token Cost):
 // 1. review_ast_grep (ast-grep / structural Vault AST rule checks)
-// 2. qe_dead_code_scan (knip / unused exports, orphan files & unused npm deps)
-// 3. qe_arch_boundaries (dependency-cruiser / layer boundary & cycle detection)
-// 4. qe_mutation_score (stryker / scoped mutation site & test adequacy scorer)
+// 2. qe_dead_code_scan (built-in import graph: unused exports, orphan files & unused npm deps; knip is not run)
+// 3. qe_arch_boundaries (built-in layer boundary & cycle detection; dependency-cruiser is not run)
+// 4. qe_mutation_score (mutant-site count + assertion-count estimate; no mutants are run)
+// Every report has status: measured | partial | not_measured (mutation: estimate | not_measured).
 // All operations are strictly read-only on configured repos and masked via maskDeep.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -17,6 +18,27 @@ import { analyzeCommitTrajectory } from "./trajectory.ts";
 export const TIER0_MAX_SCAN_FILES = 350;
 /** Maximum findings returned per Tier 0 check. */
 export const TIER0_MAX_FINDINGS = 80;
+/** Maximum candidate files the mutation-site estimate reads. Bounds runtime; the rest are not counted. */
+export const MUTATION_MAX_CANDIDATE_FILES = 15;
+/** Maximum surviving-risk sites returned by the mutation-site estimate. */
+export const MUTATION_MAX_RISK_SITES = 30;
+
+/**
+ * Status of a static scan. Unknown is never reported as measured:
+ * measured = whole repo scanned, partial = a cap cut the scan short,
+ * not_measured = nothing was scanned (missing repo or no source files).
+ */
+export type ScanStatus = "measured" | "partial" | "not_measured";
+
+/** Decide the scan status from whether a repo was found and how many files the walk returned. */
+export function scanStatusFor(repoFound: boolean, filesWalked: number, maxFiles: number): { status: ScanStatus; note: string } {
+  if (!repoFound) return { status: "not_measured", note: "No configured repository was found, so nothing was scanned." };
+  if (filesWalked === 0) return { status: "not_measured", note: "The repository has no matching source files, so nothing was scanned." };
+  if (filesWalked >= maxFiles) {
+    return { status: "partial", note: `Stopped at the ${maxFiles}-file scan cap; files beyond it were not checked.` };
+  }
+  return { status: "measured", note: `Scanned ${filesWalked} file(s).` };
+}
 
 export interface AstGrepFinding {
   ruleId: string;
@@ -32,14 +54,18 @@ export interface AstGrepReport {
   engine: "ast-grep-cli" | "builtin-structural";
   repo: string;
   filesScanned: number;
+  status: ScanStatus;
+  note: string;
   findings: AstGrepFinding[];
 }
 
 export interface DeadCodeReport {
   generatedAt: string;
-  engine: "knip-cli" | "builtin-graph";
+  engine: "builtin-graph";
   repo: string;
   filesScanned: number;
+  status: ScanStatus;
+  note: string;
   unusedDependencies: string[];
   unusedExports: { file: string; symbol: string; line: number }[];
   unusedFiles: string[];
@@ -47,22 +73,31 @@ export interface DeadCodeReport {
 
 export interface ArchBoundariesReport {
   generatedAt: string;
-  engine: "dependency-cruiser-cli" | "builtin-boundaries";
+  engine: "builtin-boundaries";
   repo: string;
   modulesAnalyzed: number;
-  ok: boolean;
+  status: ScanStatus;
+  note: string;
+  /** true or false when measured or partial; null when nothing was measured (never a pass). */
+  ok: boolean | null;
   boundaryViolations: { from: string; to: string; rule: string }[];
   circularDependencies: string[][];
 }
 
 export interface MutationScoreReport {
   generatedAt: string;
-  engine: "stryker-cli" | "builtin-mutator";
+  engine: "builtin-mutator";
   repo: string;
   filesAnalyzed: number;
   totalMutantSites: number;
   coveredSites: number;
-  mutationScorePct: number;
+  /** Always null: no mutants are run. A real mutation score needs an owner-approved mutation runner. */
+  mutationScorePct: number | null;
+  /** Heuristic: share of mutant-like sites whose test files have enough assert/expect calls. Null when nothing was measured. */
+  assertionEstimatePct: number | null;
+  /** "estimate" when sites were counted; "not_measured" when there was nothing to measure. */
+  status: "estimate" | "not_measured";
+  note: string;
   survivingRiskSites: { file: string; line: number; operator: string; snippet: string }[];
 }
 
@@ -114,7 +149,15 @@ export async function reviewAstGrep(
 ): Promise<AstGrepReport> {
   const target = resolveTargetRepo(cfg, opts.repo, opts.targetDir);
   if (!target) {
-    return maskDeep({ generatedAt: new Date().toISOString(), engine: "builtin-structural", repo: "none", filesScanned: 0, findings: [] });
+    return maskDeep({
+      generatedAt: new Date().toISOString(),
+      engine: "builtin-structural",
+      repo: "none",
+      filesScanned: 0,
+      status: "not_measured",
+      note: scanStatusFor(false, 0, TIER0_MAX_SCAN_FILES).note,
+      findings: [],
+    });
   }
 
   let engine: AstGrepReport["engine"] = "builtin-structural";
@@ -190,11 +233,14 @@ export async function reviewAstGrep(
     }
   }
 
+  const coverage = scanStatusFor(true, files.length, TIER0_MAX_SCAN_FILES);
   return maskDeep({
     generatedAt: new Date().toISOString(),
     engine,
     repo: target.id,
     filesScanned: files.length,
+    status: coverage.status,
+    note: coverage.note,
     findings,
   });
 }
@@ -241,6 +287,7 @@ export async function qeDeadCodeScan(
   cfg: GuardConfig,
   opts: { repo?: string; targetDir?: string } = {},
 ): Promise<DeadCodeReport> {
+  // Built-in graph only. knip is not run: its config (knip.config.*) is executable code in the reviewed repo.
   const target = resolveTargetRepo(cfg, opts.repo, opts.targetDir);
   if (!target) {
     return maskDeep({
@@ -248,28 +295,12 @@ export async function qeDeadCodeScan(
       engine: "builtin-graph",
       repo: "none",
       filesScanned: 0,
+      status: "not_measured",
+      note: scanStatusFor(false, 0, TIER0_MAX_SCAN_FILES).note,
       unusedDependencies: [],
       unusedExports: [],
       unusedFiles: [],
     });
-  }
-
-  const cli = await runOptionalCli("knip", ["--reporter", "json"], { cwd: target.path, timeoutMs: 12_000 });
-  if (cli.available && cli.stdout.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(cli.stdout) as { files?: string[]; dependencies?: string[]; exports?: unknown[] };
-      return maskDeep({
-        generatedAt: new Date().toISOString(),
-        engine: "knip-cli",
-        repo: target.id,
-        filesScanned: 0,
-        unusedDependencies: Array.isArray(parsed.dependencies) ? parsed.dependencies.slice(0, 50) : [],
-        unusedExports: [],
-        unusedFiles: Array.isArray(parsed.files) ? parsed.files.slice(0, 50) : [],
-      });
-    } catch {
-      /* fallback cleanly */
-    }
   }
 
   const files = walkRepoSourceFiles(target.path, {
@@ -343,11 +374,14 @@ export async function qeDeadCodeScan(
     }
   }
 
+  const coverage = scanStatusFor(true, files.length, TIER0_MAX_SCAN_FILES);
   return maskDeep({
     generatedAt: new Date().toISOString(),
     engine: "builtin-graph",
     repo: target.id,
     filesScanned: files.length,
+    status: coverage.status,
+    note: coverage.note,
     unusedDependencies,
     unusedExports,
     unusedFiles: unusedFiles.slice(0, 40),
@@ -366,7 +400,9 @@ export async function qeArchBoundaries(
       engine: "builtin-boundaries",
       repo: "none",
       modulesAnalyzed: 0,
-      ok: true,
+      status: "not_measured",
+      note: scanStatusFor(false, 0, TIER0_MAX_SCAN_FILES).note,
+      ok: null,
       boundaryViolations: [],
       circularDependencies: [],
     });
@@ -444,12 +480,15 @@ export async function qeArchBoundaries(
     if (!state.get(node)) dfs(node);
   }
 
+  const coverage = scanStatusFor(true, files.length, TIER0_MAX_SCAN_FILES);
   return maskDeep({
     generatedAt: new Date().toISOString(),
     engine: "builtin-boundaries",
     repo: target.id,
     modulesAnalyzed: files.length,
-    ok: boundaryViolations.length === 0 && circularDependencies.length === 0,
+    status: coverage.status,
+    note: coverage.note,
+    ok: coverage.status === "not_measured" ? null : boundaryViolations.length === 0 && circularDependencies.length === 0,
     boundaryViolations: boundaryViolations.slice(0, 40),
     circularDependencies,
   });
@@ -460,6 +499,7 @@ export async function qeMutationScore(
   cfg: GuardConfig,
   opts: { repo?: string; targetDir?: string; files?: string[] } = {},
 ): Promise<MutationScoreReport> {
+  // No mutants are run here. This only counts mutant-like sites and estimates coverage from assertion counts.
   const target = resolveTargetRepo(cfg, opts.repo, opts.targetDir);
   if (!target) {
     return maskDeep({
@@ -469,7 +509,10 @@ export async function qeMutationScore(
       filesAnalyzed: 0,
       totalMutantSites: 0,
       coveredSites: 0,
-      mutationScorePct: 100,
+      mutationScorePct: null,
+      assertionEstimatePct: null,
+      status: "not_measured",
+      note: "No configured repository was found, so nothing was measured. No mutants were run.",
       survivingRiskSites: [],
     });
   }
@@ -499,7 +542,7 @@ export async function qeMutationScore(
   let coveredSites = 0;
   const survivingRiskSites: MutationScoreReport["survivingRiskSites"] = [];
 
-  for (const rel of candidates.slice(0, 15)) {
+  for (const rel of candidates.slice(0, MUTATION_MAX_CANDIDATE_FILES)) {
     let raw = "";
     try {
       raw = readFileSync(join(target.path, rel), "utf8");
@@ -524,7 +567,7 @@ export async function qeMutationScore(
       totalMutantSites++;
       if (totalAssertionsForModule >= Math.max(1, fileSites)) {
         coveredSites++;
-      } else if (survivingRiskSites.length < 30) {
+      } else if (survivingRiskSites.length < MUTATION_MAX_RISK_SITES) {
         survivingRiskSites.push({
           file: rel,
           line: i + 1,
@@ -535,16 +578,22 @@ export async function qeMutationScore(
     }
   }
 
-  const mutationScorePct = totalMutantSites === 0 ? 100 : Number(((coveredSites / totalMutantSites) * 100).toFixed(1));
+  const measuredSites = totalMutantSites > 0;
+  const assertionEstimatePct = measuredSites ? Number(((coveredSites / totalMutantSites) * 100).toFixed(1)) : null;
 
   return maskDeep({
     generatedAt: new Date().toISOString(),
     engine: "builtin-mutator",
     repo: target.id,
-    filesAnalyzed: Math.min(15, candidates.length),
+    filesAnalyzed: Math.min(MUTATION_MAX_CANDIDATE_FILES, candidates.length),
     totalMutantSites,
     coveredSites,
-    mutationScorePct,
+    mutationScorePct: null,
+    assertionEstimatePct,
+    status: measuredSites ? "estimate" : "not_measured",
+    note: measuredSites
+      ? `No mutants were run, so there is no mutation score. assertionEstimatePct (${assertionEstimatePct}%) is a heuristic: a site counts as covered when its matching test files have at least as many assert/expect calls as the file has sites.`
+      : "No mutant-like sites were found in the selected files, so nothing was measured. No mutants were run.",
     survivingRiskSites,
   });
 }

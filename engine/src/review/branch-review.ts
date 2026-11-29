@@ -94,6 +94,12 @@ export interface UnifiedReviewFinding {
   confidence?: number;
 }
 
+/**
+ * SHIP, WARN and BLOCK as before. INCOMPLETE means nothing blocked, but a requested engine did
+ * not run in full (skipped, failed, partial, unknown severity) or files were not reached.
+ */
+export type ReviewVerdict = "SHIP" | "WARN" | "BLOCK" | "INCOMPLETE";
+
 export interface EngineRunStat {
   engineId: string;
   name: string;
@@ -101,6 +107,10 @@ export interface EngineRunStat {
   findingsCount: number;
   durationMs: number;
   note?: string;
+  /** How complete the engine's check was. Absent in runs saved before this field existed. */
+  measured?: "measured" | "partial" | "not_measured";
+  /** Advisories whose severity could not be read. Any count above 0 keeps the verdict off SHIP. */
+  unknownCount?: number;
 }
 
 export interface ComprehensiveReviewRequest {
@@ -126,8 +136,9 @@ export interface ComprehensiveReviewReport {
   mode: ReviewMode;
   depth: ReviewDepth;
   scopePath?: string;
-  healthScore: number;
-  verdict: "SHIP" | "WARN" | "BLOCK";
+  /** Null when no engine ran, so there is nothing to score. Never a fake 100. */
+  healthScore: number | null;
+  verdict: ReviewVerdict;
   summary: string;
   architectureNotes: string[];
   filesOnBranch: number;
@@ -147,8 +158,8 @@ export interface CodeReviewRunSummary {
   repoId: string;
   branch: string;
   mode: ReviewMode;
-  healthScore: number;
-  verdict: "SHIP" | "WARN" | "BLOCK";
+  healthScore: number | null;
+  verdict: ReviewVerdict;
   findingsCount: number;
   criticalCount: number;
   highCount: number;
@@ -186,7 +197,7 @@ function shouldSkipPath(rel: string): boolean {
 export async function listBranchTree(
   repoPath: string,
   branch: string,
-): Promise<{ sha: string; files: BranchTreeEntry[]; folders: string[] }> {
+): Promise<{ sha: string; files: BranchTreeEntry[]; folders: string[]; truncated: boolean }> {
   const files: BranchTreeEntry[] = [];
   const folderSet = new Set<string>();
 
@@ -207,9 +218,12 @@ export async function listBranchTree(
       files.push({ path: rel, bytes, ext: extname(rel).toLowerCase(), secret });
       const parts = rel.split("/");
       for (let i = 1; i < parts.length; i++) folderSet.add(parts.slice(0, i).join("/"));
-      if (files.length >= MAX_BRANCH_TREE_FILES) break;
+      if (files.length >= MAX_BRANCH_TREE_FILES) {
+        // Reached the cap: later files were not listed. Reported as truncated, never silently.
+        return { sha: WORKTREE, files, folders: [...folderSet].sort(), truncated: true };
+      }
     }
-    return { sha: WORKTREE, files, folders: [...folderSet].sort() };
+    return { sha: WORKTREE, files, folders: [...folderSet].sort(), truncated: false };
   }
 
   const { branches } = await listBranches(repoPath);
@@ -228,9 +242,11 @@ export async function listBranchTree(
     files.push({ path: rel, bytes, ext: extname(rel).toLowerCase(), secret });
     const parts = rel.split("/");
     for (let i = 1; i < parts.length; i++) folderSet.add(parts.slice(0, i).join("/"));
-    if (files.length >= MAX_BRANCH_TREE_FILES) break;
+    if (files.length >= MAX_BRANCH_TREE_FILES) {
+      return { sha, files, folders: [...folderSet].sort(), truncated: true };
+    }
   }
-  return { sha, files, folders: [...folderSet].sort() };
+  return { sha, files, folders: [...folderSet].sort(), truncated: false };
 }
 
 function readWorktreeText(cfg: GuardConfig, repo: RepoConfig, rel: string): string | null {
@@ -502,6 +518,13 @@ export async function runComprehensiveCodeReview(
   let filesReviewed = 0;
   let aiBackendUsed: string | null = null;
   let aiModelUsed: string | null = null;
+  // Why the AI review did not cover everything it was asked to, or null. Feeds the INCOMPLETE verdict.
+  let aiIncomplete: string | null = null;
+  // Worst status of the five static checks in the Tier-0 suite, and their advisories with unknown severity.
+  let suiteMeasured: "measured" | "partial" | "not_measured" = "measured";
+  let suiteUnknown = 0;
+  // The scanner notes of the checks that were not fully measured, naming the cap that stopped them.
+  let suiteNote = "";
 
   // Prepare diff if branch-diff mode is requested.
   let diffRes: DiffResult | null = null;
@@ -566,6 +589,14 @@ export async function runComprehensiveCodeReview(
           secSemgrepScan(cfg, { repo: repo.id, targetDir: scanDir, recordDefects: false }),
         ]);
         filesReviewed = Math.max(filesReviewed, ast.filesScanned, dead.filesScanned);
+        // The suite is only as complete as its weakest check. A check that did not finish cannot be a pass.
+        const statuses = [ast.status, bounds.status, dead.status, cves.status, owasp.status];
+        suiteMeasured = statuses.includes("not_measured") ? "not_measured" : statuses.includes("partial") ? "partial" : "measured";
+        suiteUnknown = cves.unknownCount ?? 0;
+        suiteNote = [["AST", ast], ["Architecture", bounds], ["Dead code", dead], ["Dependency", cves], ["Security", owasp]]
+          .filter(([, r]) => (r as { status: string }).status !== "measured")
+          .map(([label, r]) => `${label}: ${(r as { note: string }).note}`)
+          .join(" ");
         for (const f of ast.findings) {
           count++;
           findings.push({
@@ -655,6 +686,9 @@ export async function runComprehensiveCodeReview(
           status: "ok",
           findingsCount: count,
           durationMs: Date.now() - t0,
+          measured: suiteMeasured,
+          ...(suiteNote ? { note: suiteNote } : {}),
+          unknownCount: suiteUnknown,
         });
       } catch (e) {
         engineStats.push({
@@ -664,6 +698,7 @@ export async function runComprehensiveCodeReview(
           findingsCount: count,
           durationMs: Date.now() - t0,
           note: e instanceof Error ? e.message : "Local suite failed.",
+          measured: "not_measured",
         });
       }
     }
@@ -713,8 +748,12 @@ export async function runComprehensiveCodeReview(
       let curChars = 0;
       const seenPaths = new Set<string>();
 
+      let batchCapHit = false;
       for (const c of candidates) {
-        if (batches.length >= maxBatches) break;
+        if (batches.length >= maxBatches) {
+          batchCapHit = true;
+          break;
+        }
         if (seenPaths.has(c.path)) continue;
         seenPaths.add(c.path);
         const text = await readBranchFileText(cfg, repo, sha, c.path);
@@ -730,13 +769,20 @@ export async function runComprehensiveCodeReview(
           batches.push({ files: curFiles });
           curFiles = [];
           curChars = 0;
-          if (batches.length >= maxBatches) break;
+          if (batches.length >= maxBatches) {
+            batchCapHit = true;
+            break;
+          }
         }
         curFiles.push({ path: c.path, content: body.slice(0, CHARS_PER_AI_BATCH) });
         curChars += Math.min(body.length, CHARS_PER_AI_BATCH);
         filesReviewed++;
       }
       if (curFiles.length && batches.length < maxBatches) batches.push({ files: curFiles });
+      else if (curFiles.length) batchCapHit = true;
+      if (batchCapHit) {
+        aiIncomplete = `files beyond the ${maxBatches}-batch limit for depth "${depth}" were not reviewed by AI`;
+      }
 
       if (batches.length === 0) {
         engineStats.push({
@@ -765,7 +811,10 @@ export async function runComprehensiveCodeReview(
 
         let batchError: string | null = null;
         for (let bIdx = 0; bIdx < batches.length; bIdx++) {
-          if (deps.signal?.aborted) break;
+          if (deps.signal?.aborted) {
+            aiIncomplete = `the run was stopped before batch ${bIdx + 1} of ${batches.length}`;
+            break;
+          }
           const batch = batches[bIdx]!;
           const pct = 45 + Math.round(((bIdx + 1) / batches.length) * 28);
           emit({
@@ -836,6 +885,7 @@ export async function runComprehensiveCodeReview(
           findingsCount: aiCount,
           durationMs: Date.now() - t0,
           ...(batchError ? { note: batchError } : {}),
+          measured: batchError && aiCount === 0 ? "not_measured" : aiIncomplete || batchError ? "partial" : "measured",
         });
       }
     }
@@ -843,7 +893,21 @@ export async function runComprehensiveCodeReview(
     // 3. External Code Review Providers (CodeRabbit, Semgrep, Snyk, SonarCloud, Codacy, DeepSource, Greptile, GitHub/Copilot).
     const externalIds = engines.filter((e) => e !== "reo-ai" && e !== "reo-tier0-suite");
     for (let i = 0; i < externalIds.length; i++) {
-      if (deps.signal?.aborted) break;
+      if (deps.signal?.aborted) {
+        // Engines that never started still get a stat, so the verdict can see them as not run.
+        for (const rest of externalIds.slice(i)) {
+          engineStats.push({
+            engineId: rest,
+            name: findReviewProviderSpec(rest)?.name ?? rest,
+            status: "skipped",
+            findingsCount: 0,
+            durationMs: 0,
+            measured: "not_measured",
+            note: "Stopped before this engine ran.",
+          });
+        }
+        break;
+      }
       const pid = externalIds[i]!;
       const spec = findReviewProviderSpec(pid);
       const t0 = Date.now();
@@ -876,6 +940,9 @@ export async function runComprehensiveCodeReview(
           findingsCount: res.findings.length,
           durationMs: Date.now() - t0,
           ...(res.note ? { note: res.note } : {}),
+          // A provider that answers with a note and no findings most likely did not run (not signed in,
+          // confirmation skipped). Such a result is never counted as a full measure.
+          measured: res.note ? (res.findings.length === 0 ? "not_measured" : "partial") : "measured",
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : `${spec?.name ?? pid} failed.`;
@@ -887,6 +954,7 @@ export async function runComprehensiveCodeReview(
           findingsCount: 0,
           durationMs: Date.now() - t0,
           note: msg,
+          measured: "not_measured",
         });
       }
     }
@@ -908,10 +976,37 @@ export async function runComprehensiveCodeReview(
   const counts: Record<ReviewSeverity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of deduped) counts[f.severity]++;
 
+  // Why this run is not a full review. Any entry keeps the verdict off SHIP.
+  const incompleteReasons: string[] = [];
+  for (const id of engines) {
+    const stat = engineStats.find((s) => s.engineId === id);
+    if (!stat) {
+      incompleteReasons.push(`${id} produced no result`);
+      continue;
+    }
+    if (stat.status !== "ok") {
+      incompleteReasons.push(`${stat.name} ${stat.status}${stat.note ? ` (${stat.note})` : ""}`);
+    } else if (stat.measured && stat.measured !== "measured") {
+      incompleteReasons.push(`${stat.name} ${stat.measured === "partial" ? "only partly measured" : "did not measure"}${stat.note ? ` (${stat.note})` : ""}`);
+    }
+    if ((stat.unknownCount ?? 0) > 0) {
+      incompleteReasons.push(`${stat.name} has ${stat.unknownCount} advisory(ies) with an unknown severity`);
+    }
+  }
+  if (treeRes.truncated) {
+    incompleteReasons.push(`the branch has more than ${MAX_BRANCH_TREE_FILES} files; the rest were not listed`);
+  }
+  if (aiIncomplete) incompleteReasons.push(`AI review: ${aiIncomplete}`);
+  for (const r of incompleteReasons) notes.push(`Incomplete: ${r}.`);
+
+  // Nothing measured means nothing to score: a null score, never a fake 100.
+  const anyEngineRan = engineStats.some((s) => s.status === "ok" && s.measured !== "not_measured");
   const penalty = deduped.reduce((acc, f) => acc + sevWeight(f.severity), 0);
-  const healthScore = Math.max(0, Math.min(100, 100 - Math.min(95, penalty)));
-  const verdict: ComprehensiveReviewReport["verdict"] =
-    counts.critical > 0 ? "BLOCK" : counts.high > 0 || healthScore < 75 ? "WARN" : "SHIP";
+  const healthScore = anyEngineRan ? Math.max(0, Math.min(100, 100 - Math.min(95, penalty))) : null;
+  // BLOCK and WARN win over INCOMPLETE: a real problem is reported even when the review was partial.
+  const blockOrWarn: ReviewVerdict | null =
+    counts.critical > 0 ? "BLOCK" : counts.high > 0 || (healthScore !== null && healthScore < 75) ? "WARN" : null;
+  const verdict: ReviewVerdict = blockOrWarn ?? (incompleteReasons.length > 0 ? "INCOMPLETE" : "SHIP");
 
   if (withheldFiles > 0) {
     notes.push(`${withheldFiles} secret-like file(s) stayed local and were never sent to AI or external providers.`);
@@ -934,7 +1029,7 @@ export async function runComprehensiveCodeReview(
     ...(normScope ? { scopePath: normScope } : {}),
     healthScore,
     verdict,
-    summary,
+    summary: verdict === "INCOMPLETE" ? `Incomplete review: ${incompleteReasons.join("; ")}. ${summary}` : summary,
     architectureNotes: architectureNotes.slice(0, 8),
     filesOnBranch: scopedFiles.length,
     filesReviewed,

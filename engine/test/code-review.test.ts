@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { SecretBackend } from "../src/brain/keystore.ts";
 import { exportFile } from "../src/reports/export.ts";
-import { listBranchTree, listCodeReviewRuns, readBranchBlobView, runComprehensiveCodeReview } from "../src/review/branch-review.ts";
+import { getCodeReviewRun, listBranchTree, listCodeReviewRuns, MAX_BRANCH_TREE_FILES, readBranchBlobView, runComprehensiveCodeReview } from "../src/review/branch-review.ts";
+import { WORKTREE } from "../src/repos/repos.ts";
 import { configureReviewProvider, OFFICIAL_REVIEW_AUTH_URLS, startOfficialReviewAuth } from "../src/review/providers-hub.ts";
 import { COOKIE_NAME, createGuardServer } from "../src/server/server.ts";
 import { fixtureUiDir, seed, tmpCfg } from "./chat-helpers.ts";
@@ -249,6 +250,131 @@ test("official provider auth launches server-allowlisted URLs / CLI OAuth and se
   } finally {
     await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
     rmSync(repoDir, { recursive: true, force: true });
+    rmSync(cfg.root, { recursive: true, force: true });
+  }
+});
+
+// Verdict work (plan phase 2A): INCOMPLETE is never SHIP, a null score when nothing ran,
+// truncated trees are reported, and older saved runs still load.
+
+function initPlainRepo(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "reo-verdict-repo-"));
+  execFileSync("git", ["-C", dir, "init", "-b", "main"], { stdio: "ignore" });
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), content, "utf8");
+  }
+  return dir;
+}
+
+test("verdict is INCOMPLETE, never SHIP, when a requested engine did not measure everything", async () => {
+  // No lock file in this repo, so the dependency check is not measured: the run must not claim SHIP.
+  const repoDir = initPlainRepo({ "src/clean.ts": "export const clean = (n: number) => n + 1;\n" });
+  const cfg = tmpCfg();
+  cfg.repos = [{ id: "plain", path: repoDir }];
+  try {
+    execFileSync("git", ["-C", repoDir, "add", "-A"]);
+    execFileSync("git", ["-C", repoDir, "-c", "user.email=qa@example.com", "-c", "user.name=QA", "commit", "-m", "init"], { stdio: "ignore" });
+    const report = await runComprehensiveCodeReview(cfg, seed(), {
+      repoId: "plain",
+      branch: "main",
+      mode: "whole-branch",
+      depth: "quick",
+      engines: ["reo-tier0-suite"],
+    });
+    assert.notEqual(report.verdict, "SHIP");
+    assert.equal(report.verdict, "INCOMPLETE");
+    assert.ok(report.notes.some((n) => /^Incomplete: .*dependency|^Incomplete: .*did not measure|^Incomplete: .*only partly/.test(n)), report.notes.join(" | "));
+    const stat = report.engineStats.find((s) => s.engineId === "reo-tier0-suite");
+    assert.equal(stat?.status, "ok");
+    assert.equal(stat?.measured, "not_measured", "with no lock file the dependency check measured nothing, so the suite is not measured");
+    assert.ok(listCodeReviewRuns(cfg.dataDir, "plain").length === 1);
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+    rmSync(cfg.root, { recursive: true, force: true });
+  }
+});
+
+test("an engine that did not run leaves the score null and the verdict INCOMPLETE", async () => {
+  const repoDir = initPlainRepo({ "src/a.ts": "export const a = 1;\n" });
+  const cfg = tmpCfg();
+  cfg.repos = [{ id: "plain", path: repoDir }];
+  const mem = makeMemorySecrets();
+  try {
+    const report = await runComprehensiveCodeReview(
+      cfg,
+      seed(),
+      { repoId: "plain", branch: "WORKTREE", mode: "whole-branch", depth: "quick", engines: ["coderabbit"] },
+      { providers: { secretsFor: mem.backend, launch: async () => {}, fetchFn: async () => new Response("{}", { status: 404 }) } },
+    );
+    assert.equal(report.verdict, "INCOMPLETE");
+    assert.equal(report.healthScore, null, "nothing ran, so there is no score");
+    const stat = report.engineStats.find((s) => s.engineId === "coderabbit");
+    assert.equal(stat?.measured, "not_measured", "a provider that only answers with a note did not measure");
+    assert.ok(report.notes.some((n) => /^Incomplete: CodeRabbit did not measure/.test(n)), report.notes.join(" | "));
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+    rmSync(cfg.root, { recursive: true, force: true });
+  }
+});
+
+test("a worktree listing past the file cap says it was truncated", async () => {
+  const repoDir = initPlainRepo({});
+  try {
+    for (let i = 0; i < MAX_BRANCH_TREE_FILES + 1; i++) {
+      writeFileSync(join(repoDir, `f${i}.txt`), "x", "utf8");
+    }
+    const tree = await listBranchTree(repoDir, WORKTREE);
+    assert.equal(tree.truncated, true);
+    assert.equal(tree.files.length, MAX_BRANCH_TREE_FILES);
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a small worktree listing is not truncated", async () => {
+  const repoDir = initPlainRepo({ "src/a.ts": "export const a = 1;\n" });
+  try {
+    const tree = await listBranchTree(repoDir, WORKTREE);
+    assert.equal(tree.truncated, false);
+  } finally {
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("a run saved before the verdict change still loads, with its old verdict", () => {
+  const cfg = tmpCfg();
+  try {
+    const dir = join(cfg.dataDir, "code-reviews");
+    mkdirSync(dir, { recursive: true });
+    const old = {
+      runId: "cr-oldrun01",
+      createdAt: "2026-11-01T10:00:00.000Z",
+      repoId: "plain",
+      branch: "main",
+      commitSha: "abc1234",
+      mode: "whole-branch",
+      depth: "quick",
+      healthScore: 80,
+      verdict: "WARN",
+      summary: "Saved before the change.",
+      architectureNotes: [],
+      filesOnBranch: 1,
+      filesReviewed: 1,
+      withheldFiles: 0,
+      aiBackendUsed: null,
+      aiModelUsed: null,
+      counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 },
+      engineStats: [{ engineId: "reo-tier0-suite", name: "REO Tier-0", status: "ok", findingsCount: 1, durationMs: 5 }],
+      findings: [],
+      notes: [],
+    };
+    writeFileSync(join(dir, "cr-oldrun01.json"), JSON.stringify(old), "utf8");
+    const loaded = getCodeReviewRun(cfg.dataDir, "cr-oldrun01");
+    assert.ok(loaded);
+    assert.equal(loaded.verdict, "WARN");
+    assert.equal(loaded.engineStats[0]?.measured, undefined);
+  } finally {
     rmSync(cfg.root, { recursive: true, force: true });
   }
 });

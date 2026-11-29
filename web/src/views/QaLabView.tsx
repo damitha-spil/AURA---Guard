@@ -1036,9 +1036,9 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <RunBtn label="ast-grep Rules" onClick={() => runTool("ast-grep Tier 0", "review_ast_grep", { pattern: astPattern })} />
-                    <RunBtn label="Knip Dead Code" onClick={() => runTool("Knip Dead Code", "qe_dead_code_scan", {})} />
+                    <RunBtn label="Dead Code" onClick={() => runTool("Dead Code", "qe_dead_code_scan", {})} />
                     <RunBtn label="Arch Boundaries" variant="outline" onClick={() => runTool("Arch Boundaries", "qe_arch_boundaries", {})} />
-                    <RunBtn label="Mutation Audit" variant="outline" onClick={() => runTool("Mutation Audit", "qe_mutation_score", {})} />
+                    <RunBtn label="Mutation Estimate (no mutants run)" variant="outline" onClick={() => runTool("Mutation Estimate", "qe_mutation_score", {})} />
                   </div>
                 </CardContent>
               </Card>
