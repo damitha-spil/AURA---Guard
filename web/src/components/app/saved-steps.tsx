@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/app/page";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiDelete, apiGet, apiPost } from "@/lib/api";
 
 interface StepList {
   id: string;
@@ -23,6 +23,7 @@ interface StepList {
   createdAt: string;
   sourceRunId: string | null;
   steps: { action: string; args: string[] }[];
+  status?: "proposed";
 }
 
 interface Replay {
@@ -47,6 +48,13 @@ export function SavedSteps({ reload }: { reload: number }) {
     });
   }, [reload]);
 
+  async function decide(list: StepList, approve: boolean) {
+    const url = `/api/steps/${encodeURIComponent(list.id)}`;
+    const r = approve ? await apiPost(`${url}/approve`, {}) : await apiDelete(url);
+    if (!r.ok) return void toast.error(r.error || "Could not change the list.");
+    setLists((prev) => (prev ?? []).flatMap((l) => (l.id !== list.id ? [l] : approve ? [{ ...l, status: undefined }] : [])));
+  }
+
   async function replay(list: StepList, real: boolean) {
     setBusy(list.id);
     const r = await apiPost<Replay>(`/api/steps/${encodeURIComponent(list.id)}/replay`, real ? { run: true } : {});
@@ -59,7 +67,7 @@ export function SavedSteps({ reload }: { reload: number }) {
     <Card>
       <CardHeader>
         <CardTitle>Repeated steps</CardTitle>
-        <CardDescription>Open a passed run to save its steps. The steps only read files and local information. No model is used.</CardDescription>
+        <CardDescription>Open a passed run to save its steps. REO also proposes steps from a successful read-only chat run; those run only after you approve them. The steps only read files and local information. No model is used.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
         {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
@@ -72,12 +80,17 @@ export function SavedSteps({ reload }: { reload: number }) {
                 <div className="min-w-0">
                   <div className="text-sm font-medium break-words">{list.name}</div>
                   <div className="text-muted-foreground text-xs">
-                    Saved {list.createdAt.slice(0, 10)} · steps: {list.steps.length}
+                    Saved {list.createdAt.slice(0, 10)} · steps: {list.steps.length}{list.status === "proposed" ? " · proposed from a chat, waiting for you" : ""}
                   </div>
                 </div>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => replay(list, false)}>Check only</Button>
-                  <Button size="sm" disabled={busy !== null} onClick={() => setConfirm(list)}>Run steps</Button>
+                  {list.status === "proposed" ? (
+                    <Button size="sm" onClick={() => void decide(list, true)}>Approve</Button>
+                  ) : (
+                    <Button size="sm" disabled={busy !== null} onClick={() => setConfirm(list)}>Run steps</Button>
+                  )}
+                  <Button variant="ghost" size="sm" onClick={() => void decide(list, false)}>{list.status === "proposed" ? "Discard" : "Delete"}</Button>
                 </div>
               </div>
               <ol className="grid max-h-40 gap-1 overflow-auto font-mono text-xs">

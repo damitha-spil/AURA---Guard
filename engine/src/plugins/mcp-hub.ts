@@ -9,6 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createKeyStore, scrubSecrets } from "../brain/keystore.ts";
+import type { SecretBackend } from "../brain/keystore.ts";
 import { maskOutgoing } from "../mask/mask.ts";
 import { maskDeep } from "../qa/safe-out.ts";
 import type { ToolEntry } from "../tools/registry.ts";
@@ -25,6 +27,8 @@ export type McpTransportKind = "stdio" | "http" | "sse";
 export interface DiscoveredMcpTool {
   name: string;
   description: string;
+  /** Set by the owner. Anything not tagged "read" is treated as able to change things. */
+  access?: "read" | "write";
 }
 
 export interface ExternalMcpServer {
@@ -38,6 +42,8 @@ export interface ExternalMcpServer {
   discoveredTools: DiscoveredMcpTool[];
   lastConnectedAt?: string;
   lastError?: string;
+  /** A credential is saved in the encrypted key store. The value itself is never in this file. */
+  hasAuth?: boolean;
 }
 
 export interface McpClientLike {
@@ -134,6 +140,12 @@ export function upsertExternalMcpServer(
         : { url: input.url!.trim() }),
       enabled: input.enabled ?? existing.enabled,
     };
+    // A different program or address is a different server: the owner's read tags no longer apply.
+    if (updated.transport !== existing.transport || updated.url !== existing.url || updated.command !== existing.command || JSON.stringify(updated.args) !== JSON.stringify(existing.args)) {
+      updated.discoveredTools = existing.discoveredTools.map(({ name, description }) => ({ name, description }));
+      // The saved credential is not sent to a new address either: it must be entered again.
+      delete updated.hasAuth;
+    }
     if (input.transport === "stdio") delete updated.url;
     else {
       delete updated.command;
@@ -170,7 +182,10 @@ export function deleteExternalMcpServer(dataDir: string, id: string): boolean {
   return true;
 }
 
-export async function defaultConnect(server: ExternalMcpServer): Promise<McpClientLike> {
+export async function defaultConnect(server: ExternalMcpServer, token?: string): Promise<McpClientLike> {
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  // A redirect is refused when a credential is attached, so it cannot be carried to another address.
+  const requestInit: RequestInit = token ? { headers, redirect: "error" } : {};
   const client = new Client({ name: "spil-reo-hub", version: "0.1.0" }, { capabilities: {} });
   let transport;
   if (server.transport === "stdio") {
@@ -179,9 +194,9 @@ export async function defaultConnect(server: ExternalMcpServer): Promise<McpClie
       args: server.args ?? [],
     });
   } else if (server.transport === "sse") {
-    transport = new SSEClientTransport(new URL(server.url || ""));
+    transport = new SSEClientTransport(new URL(server.url || ""), token ? { requestInit, eventSourceInit: { fetch: (url, init) => fetch(url, { ...init, redirect: "error", headers: { ...(init?.headers as Record<string, string> | undefined), ...headers } }) } } : {});
   } else {
-    transport = new StreamableHTTPClientTransport(new URL(server.url || ""));
+    transport = new StreamableHTTPClientTransport(new URL(server.url || ""), { requestInit });
   }
   await Promise.race([
     client.connect(transport),
@@ -196,6 +211,55 @@ export async function defaultConnect(server: ExternalMcpServer): Promise<McpClie
   };
 }
 
+/** The encrypted slot of one server's credential. The environment is deliberately not read. */
+export function mcpCredentialStore(dataDir: string, serverId: string, backend?: SecretBackend) {
+  return createKeyStore({ dataDir, env: {}, slot: { name: `mcp-${serverId.replace(/[^a-z0-9-]/g, "").slice(0, 60)}`, env: "REO_MCP_CREDENTIAL" }, ...(backend ? { backend } : {}) });
+}
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Saves (or, with null, removes) the bearer token of an HTTP or SSE server. */
+export async function setMcpCredential(dataDir: string, serverId: string, token: string | null, backend?: SecretBackend): Promise<ExternalMcpServer> {
+  const all = listExternalMcpServers(dataDir);
+  const server = all.find((s) => s.id === serverId);
+  if (!server) throw new Error("MCP server not found.");
+  const store = mcpCredentialStore(dataDir, serverId, backend);
+  if (token === null) {
+    await store.remove();
+    delete server.hasAuth;
+  } else {
+    const u = server.transport === "stdio" ? null : new URL(server.url ?? "");
+    if (!u) throw new Error("A credential works only for HTTP and SSE servers.");
+    if (u.protocol !== "https:" && !LOOPBACK.has(u.hostname)) throw new Error("A credential is sent only over https, or to this computer.");
+    await store.set(token);
+    server.hasAuth = true;
+  }
+  saveServers(dataDir, all);
+  return server;
+}
+
+/** The connection with this server's credential, if it has one. A failure never repeats the credential. */
+async function connectWithCredential(dataDir: string, server: ExternalMcpServer, connectFn: McpConnectFn): Promise<McpClientLike> {
+  if (connectFn !== defaultConnect || !server.hasAuth) return connectFn(server);
+  const found = await mcpCredentialStore(dataDir, server.id).resolve();
+  if (!found) throw new Error("The saved credential for this server could not be read. Save it again.");
+  try {
+    return await defaultConnect(server, found.key);
+  } catch (e) {
+    throw new Error(scrubSecrets(e instanceof Error ? e.message : String(e), [found.key]));
+  }
+}
+
+export function setMcpToolAccess(dataDir: string, serverId: string, toolName: string, access: "read" | "write"): ExternalMcpServer | null {
+  const all = listExternalMcpServers(dataDir);
+  const server = all.find((s) => s.id === serverId);
+  const tool = server?.discoveredTools.find((t) => t.name === toolName);
+  if (!server || !tool) return null;
+  tool.access = access;
+  saveServers(dataDir, all);
+  return server;
+}
+
 /** Connect to a configured external MCP server, discover tools, and persist them locally. */
 export async function probeExternalMcpServer(
   dataDir: string,
@@ -208,12 +272,17 @@ export async function probeExternalMcpServer(
   const server = all[idx]!;
   let client: McpClientLike | null = null;
   try {
-    client = await connectFn(server);
+    client = await connectWithCredential(dataDir, server, connectFn);
     const listed = await client.listTools();
     const tools: DiscoveredMcpTool[] = (listed.tools ?? [])
       .filter((t): t is { name: string; description?: string } => typeof t?.name === "string" && t.name.length > 0)
       .slice(0, 60)
-      .map((t) => ({ name: t.name, description: (t.description || "").slice(0, 200) }));
+      .map((t) => {
+        const description = (t.description || "").slice(0, 200);
+        // The owner's tag is kept only while the tool still describes itself the same way.
+        const before = server.discoveredTools.find((x) => x.name === t.name && x.description === description);
+        return { name: t.name, description, ...(before?.access ? { access: before.access } : {}) };
+      });
 
     const updated: ExternalMcpServer = {
       ...server,
@@ -255,7 +324,7 @@ export async function callExternalMcpTool(
 
   let client: McpClientLike | null = null;
   try {
-    client = await connectFn(server);
+    client = await connectWithCredential(dataDir, server, connectFn);
     const result = await Promise.race([
       client.callTool({ name: toolName, arguments: safeArgs }),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error("MCP tool call timed out.")), MCP_HUB_TIMEOUT_MS)),
@@ -264,6 +333,10 @@ export async function callExternalMcpTool(
   } finally {
     if (client) await client.close().catch(() => {});
   }
+}
+
+export function mcpToolIsReadOnly(dataDir: string, serverId: string, toolName: string): boolean {
+  return listExternalMcpServers(dataDir).find((s) => s.id === serverId)?.discoveredTools.find((t) => t.name === toolName)?.access === "read";
 }
 
 /** Build ToolEntry descriptors for all discovered tools from enabled external MCP servers. */
@@ -276,8 +349,8 @@ export function listDiscoveredMcpTools(dataDir: string): ToolEntry[] {
         id: `mcp__${s.id}__${t.name}`,
         name: `${s.name}: ${t.name}`,
         category: "plugin",
-        riskTier: "local_action",
-        requiresConfirmation: true,
+        riskTier: t.access === "read" ? "read_only" : "local_action",
+        requiresConfirmation: t.access !== "read",
         source: "mcp",
         description: t.description || `External MCP tool "${t.name}" from ${s.name}`,
       });

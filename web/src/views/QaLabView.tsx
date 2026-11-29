@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FullQaCard } from "@/components/app/full-qa-card";
 import { Page, PageHeader, ResultView } from "@/components/app/page";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
+import { confirmedPost, confirmedStream } from "@/lib/confirmed-post";
 import { applyFullQaEvent, emptyView, viewFromResult } from "@/lib/full-qa";
 import type { FqResult, FqView } from "@/lib/full-qa";
 import { cn } from "@/lib/utils";
@@ -252,7 +253,7 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
     setLiveSteps([]);
     setOutputTitle(suiteId ? "Running Saved QA Suite" : `Running "${suiteName}"`);
     try {
-      await streamNdjson(
+      await confirmedStream(
         "/api/qa/app-mcp/run",
         suiteId
           ? { suiteId }
@@ -292,7 +293,7 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
     setLastAutoRun(null);
     setOutputTitle("Autonomous Human QA Exploration");
     try {
-      await streamNdjson(
+      await confirmedStream(
         "/api/qa/app-mcp/autonomous",
         {
           serverId: selectedServerId,
@@ -428,7 +429,7 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
   }
 
   function runTool(title: string, tool: string, args: Record<string, unknown> = {}) {
-    return run(title, () => apiPost("/api/reo/tools/run", { tool, args }));
+    return run(title, () => confirmedPost("/api/reo/tools/run", { tool, args }));
   }
 
   const RunBtn = ({

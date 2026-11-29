@@ -34,6 +34,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
+import { confirmedPost } from "@/lib/confirmed-post";
 import type { Branch, Repo } from "@/lib/repos";
 import { cn } from "@/lib/utils";
 
@@ -445,7 +446,7 @@ export function RepoLibraryView({
         toast.error(r.error || "Export failed.");
       }
     } else {
-      const r = await apiPost<{ ok: boolean; status: number; sourceCount: number; exportDir: string }>("/api/notebooklm/sync", {
+      const r = await confirmedPost<{ ok: boolean; status: number; sourceCount: number; exportDir: string }>("/api/notebooklm/sync", {
         snapshotId: snapshot.id,
         title: `${snapshot.repoId}@${snapshot.branch}`,
         ...(compareOpt ? { compareBranch: compareOpt } : {}),
@@ -489,7 +490,7 @@ export function RepoLibraryView({
       return;
     }
     const compareOpt = fromBranch && fromBranch !== snapshot.branch ? fromBranch : undefined;
-    const r = await apiPost<{ ok: boolean; status: number; sourceCount: number }>(
+    const r = await confirmedPost<{ ok: boolean; status: number; sourceCount: number }>(
       `/api/knowledge-providers/${encodeURIComponent(target.id)}/sync`,
       {
         snapshotId: snapshot.id,

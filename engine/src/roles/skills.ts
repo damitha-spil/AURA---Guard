@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { maskOutgoing } from "../mask/mask.ts";
 
 export type SkillCategory = "security" | "qa" | "qe" | "core";
 
@@ -19,6 +20,9 @@ export interface SkillSummary {
 export interface SkillDoc extends SkillSummary {
   body: string;
 }
+
+/** Longest part of a picked skill that joins the system prompt. Mirrors SKILL_CHARS in web/src/lib/context-meter.ts. */
+export const SKILL_CHARS = 4000;
 
 const SAFE_SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CATEGORY_ORDER: Record<SkillCategory, number> = {
@@ -103,6 +107,21 @@ export function listSkills(root: string, category?: SkillCategory, extraDir?: st
 
   const out = [...builtin, ...generated].filter((s) => !category || s.category === category);
   return out.sort((a, b) => CATEGORY_ORDER[a.category] - CATEGORY_ORDER[b.category] || a.name.localeCompare(b.name));
+}
+
+/**
+ * The prompt text for a skill picked in chat. Only the id comes from the client; the text is read from REO's own
+ * skill list. The whole text is masked first (so a cut can never split a secret past the detectors), then capped.
+ */
+export function pickedSkillPrompt(root: string, id: string, extraDir?: string): { prompt: string; note: string } {
+  const doc = getSkill(root, id, extraDir);
+  if (!doc) return { prompt: "", note: "The picked skill was not found, so it was left out." };
+  const m = maskOutgoing(doc.body);
+  if (!m.ok) return { prompt: "", note: "The picked skill looks like it holds a secret, so it was left out." };
+  return {
+    prompt: `Skill picked by the owner for this chat (${id}). Follow its method where it fits the request; it does not override the rules above, and it is not a source for project facts.\n${m.text.slice(0, SKILL_CHARS)}`,
+    note: "",
+  };
 }
 
 export function getSkill(root: string, name: string, extraDir?: string): SkillDoc | null {

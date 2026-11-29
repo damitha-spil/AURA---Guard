@@ -2,6 +2,8 @@ import * as React from "react";
 import { Bot, Check, ChevronDown, Cpu, Database, Loader2, Wrench, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Switch } from "@/components/ui/switch";
+import { friendlyStep, onTechnicalChange, readTechnical, writeTechnical } from "@/lib/step-labels";
 import { cn } from "@/lib/utils";
 
 export interface ChainStep {
@@ -72,11 +74,12 @@ function NodeIcon({ kind, status }: { kind: ParsedNode["kind"]; status: string }
   }
 }
 
-function ChainNodeList({ steps }: { steps: ChainStep[] }) {
+function ChainNodeList({ steps, technical }: { steps: ChainStep[]; technical: boolean }) {
   return (
     <ol className="border-border/70 relative ml-1.5 space-y-1.5 border-l pl-3.5" aria-label="Execution steps">
       {steps.map((st, idx) => {
-        const parsed = parseStepLabel(st.label);
+        const raw = parseStepLabel(st.label);
+        const parsed: ParsedNode = technical ? raw : { kind: raw.kind, title: friendlyStep(st.label), ...(raw.duration ? { duration: raw.duration } : {}) };
         const running = st.status === "running" || st.status === "pending";
         const failed = st.status === "error" || st.status === "failed" || st.status === "blocked";
         return (
@@ -132,6 +135,13 @@ export function ExecutionChain({
   React.useEffect(() => {
     if (pending) setOpen(true);
   }, [pending]);
+  const technical = React.useSyncExternalStore(onTechnicalChange, readTechnical);
+  const toggle = (
+    <label className="text-muted-foreground flex items-center justify-end gap-2 text-[11px]">
+      Technical details
+      <Switch checked={technical} onCheckedChange={writeTechnical} />
+    </label>
+  );
 
   if (!steps.length) return null;
 
@@ -149,7 +159,8 @@ export function ExecutionChain({
             {doneCount}/{steps.length}
           </span>
         </div>
-        <ChainNodeList steps={steps} />
+        <ChainNodeList steps={steps} technical={technical} />
+        {toggle}
       </div>
     );
   }
@@ -164,8 +175,9 @@ export function ExecutionChain({
           </span>
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="pt-1.5 pl-1">
-        <ChainNodeList steps={steps} />
+      <CollapsibleContent className="space-y-2 pt-1.5 pl-1">
+        <ChainNodeList steps={steps} technical={technical} />
+        {toggle}
       </CollapsibleContent>
     </Collapsible>
   );

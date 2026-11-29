@@ -12,6 +12,8 @@ import {
   FolderGit2,
   FolderOpen,
   Home,
+  ClipboardList,
+  CalendarClock,
   Library,
   MessageSquare,
   Monitor,
@@ -62,6 +64,7 @@ import {
 } from "@/components/ui/sidebar";
 import { BrandAvatar } from "@/components/app/brand";
 import { NotificationsPopover } from "@/components/app/notifications";
+import { ConfirmSendDialog } from "@/components/app/confirm-send";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -92,6 +95,8 @@ const ReposView = React.lazy(() => import("@/views/ReposView").then((m) => ({ de
 const RepoLibraryView = React.lazy(() => import("@/views/RepoLibraryView").then((m) => ({ default: m.RepoLibraryView })));
 const HealthView = React.lazy(() => import("@/views/HealthView").then((m) => ({ default: m.HealthView })));
 const FirstRunSetup = React.lazy(() => import("@/components/app/tool-setup").then((m) => ({ default: m.FirstRunSetup })));
+const WorkItemsView = React.lazy(() => import("@/views/WorkItemsView").then((m) => ({ default: m.WorkItemsView })));
+const SchedulesView = React.lazy(() => import("@/views/SchedulesView").then((m) => ({ default: m.SchedulesView })));
 const SettingsView = React.lazy(() => import("@/views/SettingsView").then((m) => ({ default: m.SettingsView })));
 
 const NAV_ITEMS = [
@@ -106,6 +111,8 @@ const NAV_ITEMS = [
   { id: "missions", label: "Missions", icon: Rocket },
   { id: "usage", label: "Usage", icon: Gauge },
   { id: "pulls", label: "Pull requests", icon: GitPullRequest },
+  { id: "workitems", label: "Work items", icon: ClipboardList },
+  { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "repos", label: "Repositories", icon: FolderGit2 },
   { id: "repo-library", label: "Repo Library", icon: BookOpen },
   { id: "agents", label: "Agents", icon: Bot },
@@ -122,7 +129,7 @@ const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "def
 
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
-  { heading: "Quality work", icon: ShieldCheck, ids: ["activity", "missions", "runs", "followups", "harness"] },
+  { heading: "Quality work", icon: ShieldCheck, ids: ["activity", "missions", "runs", "followups", "workitems", "schedules", "harness"] },
   { heading: "Assistant", icon: Sparkles, ids: ["agents", "knowledge", "plugins", "usage"] },
 ];
 const IN_SETTINGS: ReadonlySet<string> = new Set(["settings", ...SETTINGS_PAGES.flatMap((g) => g.ids)]);
@@ -442,6 +449,7 @@ export function App() {
                   onOpenDefects={() => goTo("defects")}
                   onOpenView={(v) => goTo(v as ViewId)}
                   openRequest={openRequest}
+                  onOpenSettings={(tab) => openSettings(tab as SettingsTab)}
                 />
                 </React.Suspense>
                 </ErrorBoundary>
@@ -485,6 +493,8 @@ export function App() {
                 {view === "runs" && <RunsView />}
                 {view === "defects" && <DefectsView />}
                 {view === "followups" && <FollowupsView />}
+                {view === "workitems" && <WorkItemsView />}
+                {view === "schedules" && <SchedulesView />}
                 {view === "missions" && <MissionsView onOpenChat={openChat} onOpenView={(v) => goTo(v as ViewId)} />}
                 {view === "agents" && (
                   <AgentsView
@@ -612,6 +622,7 @@ export function App() {
       </Sheet>
 
       <React.Suspense fallback={null}><FirstRunSetup /></React.Suspense>
+      <ConfirmSendDialog />
       <Toaster theme={scheme === "light dark" ? "system" : scheme} />
     </TooltipProvider>
     </MotionConfig>

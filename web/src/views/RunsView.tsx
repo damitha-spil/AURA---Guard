@@ -16,6 +16,7 @@ import { DataTable, SortHeader } from "@/components/app/data-table";
 import { ProofPanel } from "@/components/app/proof-panel";
 import type { Evidence } from "@/lib/repos";
 import { EmptyState, Page, PageHeader, StatCard, Tile } from "@/components/app/page";
+import { ExportButtons } from "@/components/app/export-buttons";
 import { apiGet, apiPost } from "@/lib/api";
 import { toast } from "sonner";
 import { FetchedReport } from "@/components/app/report-view";
@@ -138,6 +139,10 @@ function RunDetailPanel({ id, onClose, onSaved }: { id: string; onClose?: () => 
           {detail && (
             <>
               <p className="text-muted-foreground text-sm">{detail.result.summary}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium">Bug sheet</span>
+                <ExportButtons what="the bug sheet" formats={["xlsx", "docx", "csv"]} body={{ kind: "bug-sheet", runId: id }} />
+              </div>
               {canSave && (
                 <Button variant="outline" size="sm" onClick={saveSteps} disabled={saving}>
                   Save as repeated steps

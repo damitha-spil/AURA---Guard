@@ -16,6 +16,7 @@ import { PREBUILT_AGENTS, isPrebuiltAgentId } from "./registry.ts";
 import type { AgentId } from "./registry.ts";
 import { loadLearningStore } from "../learning/self-learning.ts";
 import { listSkillProposals } from "../automation/observatory_and_evals.ts";
+import { saveRestorePoint } from "../safety/restore-points.ts";
 
 /** Hard cap on total self-created assets per workspace to prevent unbounded growth. */
 export const MAX_SELF_CREATED = 20;
@@ -23,7 +24,8 @@ const SAFE_SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export type AssetCreator = "reo" | "user";
 export type AssetOrigin = "chat" | "self-learning";
-export type AssetStatus = "active" | "disabled";
+/** "proposed": made by REO on its own; it does not run until the owner approves it. */
+export type AssetStatus = "proposed" | "active" | "disabled";
 
 export interface CustomAgentSpec {
   id: string; // `custom-<slug>`
@@ -229,6 +231,7 @@ export function createCustomAgent(
     defaultSkills?: string[];
     createdBy?: AssetCreator;
     origin?: AssetOrigin;
+    status?: AssetStatus;
   },
 ): CustomAgentSpec {
   const masked = maskOutgoing(input.description.trim());
@@ -260,8 +263,8 @@ export function createCustomAgent(
     riskTier: tiers.length ? maxRiskTier(tiers) : design.riskTier,
     createdBy: input.createdBy ?? "reo",
     origin: input.origin ?? "chat",
-    status: "active",
-    enabled: true,
+    status: input.status ?? "active",
+    enabled: (input.status ?? "active") === "active",
     createdAt: new Date().toISOString(),
     uses: 0,
   });
@@ -300,6 +303,7 @@ export function createCompositeTool(
     steps?: CompositeToolStep[];
     createdBy?: AssetCreator;
     origin?: AssetOrigin;
+    status?: AssetStatus;
   },
 ): CompositeTool {
   const masked = maskOutgoing(input.description.trim());
@@ -334,7 +338,7 @@ export function createCompositeTool(
     source: "reo-composite",
     createdBy: input.createdBy ?? "reo",
     origin: input.origin ?? "chat",
-    status: "active",
+    status: input.status ?? "active",
     createdAt: new Date().toISOString(),
     runs: 0,
     failures: 0,
@@ -381,11 +385,13 @@ export async function runCompositeTool(
   cfg: GuardConfig,
   id: string,
   args: Record<string, unknown> = {},
+  opts: { confirmed?: boolean } = {},
 ): Promise<{ id: string; status: "ok" | "error"; steps: Array<{ tool: string; result: unknown }> }> {
   const all = listCompositeTools(cfg.dataDir);
   const tool = all.find((t) => t.id === id);
   if (!tool) throw new Error(`Unknown composite tool: ${id}`);
   if (tool.status === "disabled") throw new Error(`Composite tool "${id}" is disabled.`);
+  if (tool.status !== "active") throw new Error(`Composite tool "${id}" is waiting for the owner's approval (Agents page).`);
 
   const outputs: Array<{ tool: string; result: unknown }> = [];
   let failed = false;
@@ -395,7 +401,7 @@ export async function runCompositeTool(
         throw new Error(`Disallowed step tool in composite: ${step.tool}`);
       }
       const stepArgs = resolveTemplateArgs(step.args, args);
-      const res = await executeReoTool(cfg, step.tool, stepArgs);
+      const res = await executeReoTool(cfg, step.tool, stepArgs, opts);
       outputs.push({ tool: step.tool, result: res });
     }
     return maskDeep({ id: tool.id, status: "ok", steps: outputs });
@@ -448,6 +454,7 @@ export function createGeneratedSkill(
   }).trimEnd();
   const content = `---\n${fm}\n---\n\n${maskedBody.text}\n`;
   const file = join(folder, "SKILL.md");
+  saveRestorePoint({ dataDir, vaultDir: dataDir }, "skills", file, "Before a generated skill was overwritten");
   writeFileSync(file, content, "utf8");
   return { name: cleanName, file, createdBy: "reo", origin };
 }
@@ -457,6 +464,7 @@ export function deleteGeneratedSkill(dataDir: string, name: string): boolean {
   const base = resolve(generatedSkillsDir(dataDir));
   const folder = resolve(join(base, name));
   if (!folder.startsWith(base + sep) || !existsSync(folder)) return false;
+  saveRestorePoint({ dataDir, vaultDir: dataDir }, "skills", join(folder, "SKILL.md"), "Before a generated skill was deleted");
   rmSync(folder, { recursive: true, force: true });
   return true;
 }
@@ -496,6 +504,7 @@ export function maybeSelfCreate(
       steps: validSteps.map((toolId) => ({ tool: toolId, args: {} })),
       createdBy: "reo",
       origin: "self-learning",
+      status: "proposed",
     });
     return { kind: "tool", id: tool.id, name: tool.name };
   }
@@ -524,6 +533,7 @@ export function maybeSelfCreate(
       allowedTools: unionTools,
       createdBy: "reo",
       origin: "self-learning",
+      status: "proposed",
     });
     return { kind: "agent", id: ag.id, name: ag.name };
   }

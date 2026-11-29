@@ -23,7 +23,7 @@ interface SubAgent {
   riskTier: string;
   createdBy?: "reo" | "user" | "system";
   origin?: string;
-  status?: "active" | "disabled";
+  status?: "proposed" | "active" | "disabled";
 }
 
 interface ToolEntry {
@@ -35,7 +35,7 @@ interface ToolEntry {
   description: string;
   createdBy?: "reo" | "user" | "system";
   origin?: string;
-  status?: "active" | "disabled";
+  status?: "proposed" | "active" | "disabled";
 }
 
 interface SkillEntry {
@@ -214,8 +214,9 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
     } else toast.error(res.error || "Could not create item");
   }
 
-  async function toggleCustomStatus(kind: "custom-agents" | "custom-tools", id: string, current?: "active" | "disabled") {
-    const next = current === "disabled" ? "active" : "disabled";
+  async function toggleCustomStatus(kind: "custom-agents" | "custom-tools", id: string, current?: "proposed" | "active" | "disabled") {
+    // Approving a proposed item and enabling a disabled one are the same change: it becomes active.
+    const next = current === "disabled" || current === "proposed" ? "active" : "disabled";
     const r = await apiPatch(`/api/reo/${kind}/${id}`, { status: next });
     if (r.ok) {
       toast.success(`Set ${id} to ${next}`);
@@ -253,7 +254,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
     <Page>
       <PageHeader
         title="Agents"
-        description="Specialist sub-agents, permission-tiered tools and reusable engineering playbooks."
+        description="Specialist sub-agents, tools and playbooks. Agents and tools REO makes on its own start as proposed and do nothing until you approve them; ones made before this rule keep the state shown."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" onClick={() => setCreateOpen((v) => !v)}>
@@ -355,6 +356,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
                       <div className="mt-1 flex flex-wrap gap-1">
                         <CreatedByBadge createdBy={a.createdBy} origin={a.origin} />
                         {a.status === "disabled" && <Badge variant="outline">disabled</Badge>}
+                        {a.status === "proposed" && <Badge variant="destructive">proposed: not used until you approve</Badge>}
                       </div>
                     </CardHeader>
                     <CardContent className="flex-1 space-y-3 text-sm">
@@ -372,7 +374,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
                       <Button
                         type="button"
                         className="w-full"
-                        disabled={a.status === "disabled"}
+                        disabled={a.status === "disabled" || a.status === "proposed"}
                         onClick={() => onRunMission(`@${a.id} run automated inspection and report findings`)}
                       >
                         <Play />
@@ -390,7 +392,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
                               size="sm"
                               onClick={() => toggleCustomStatus("custom-agents", a.id, a.status)}
                             >
-                              {a.status === "disabled" ? "Enable" : "Disable"}
+                              {a.status === "proposed" ? "Approve" : a.status === "disabled" ? "Enable" : "Disable"}
                             </Button>
                             <Button
                               type="button"
@@ -433,6 +435,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
                       <div className="flex flex-wrap gap-1">
                         <CreatedByBadge createdBy={t.createdBy} origin={t.origin} />
                         {t.status === "disabled" && <Badge variant="outline">disabled</Badge>}
+                        {t.status === "proposed" && <Badge variant="destructive">proposed: not run until you approve</Badge>}
                       </div>
                       <CardDescription>{t.description}</CardDescription>
                     </CardHeader>
@@ -443,7 +446,7 @@ export function AgentsView({ onRunMission }: { onRunMission: (prompt: string) =>
                       {isCustom && (
                         <div className="flex items-center gap-1">
                           <Button type="button" size="sm" variant="outline" onClick={() => toggleCustomStatus("custom-tools", t.id, t.status)}>
-                            {t.status === "disabled" ? "Enable" : "Disable"}
+                            {t.status === "proposed" ? "Approve" : t.status === "disabled" ? "Enable" : "Disable"}
                           </Button>
                           <Button type="button" size="icon-sm" variant="ghost" aria-label={`Delete ${t.id}`} onClick={() => removeCustom("custom-tools", t.id)}>
                             <Trash2 />

@@ -11,7 +11,7 @@ import { getTime, listProcesses, systemInfo } from "./system.ts";
 import type { RunTaskList } from "./system.ts";
 import { webFetch, webSearch } from "./web.ts";
 import type { WebDeps, WebHit } from "./web.ts";
-import { getN8nStatus, n8nListExecutions, n8nListWorkflows, n8nTriggerWebhook } from "../../plugins/n8n.ts";
+import { getN8nStatus, n8nListExecutions, n8nListWorkflows } from "../../plugins/n8n.ts";
 import { createCompositeTool, createCustomAgent, createGeneratedSkill, generatedSkillsDir } from "../../agents/creations.ts";
 
 export interface NativeDeps extends WebDeps, BrowserDeps { runTaskList?: RunTaskList }
@@ -94,8 +94,8 @@ const TOOL_LINES: Record<string, ToolLine> = {
               throw new ToolError("Invalid JSON payload for /n8n trigger.");
             }
           }
-          const res = await n8nTriggerWebhook(cfg.dataDir, { pathOrUrl, payload });
-          return fenced(JSON.stringify(res, null, 2));
+          // Sending needs the owner's confirmation, which only the Plugins page can ask for.
+          throw new ToolError("Nothing was sent. Trigger a webhook from Plugins > n8n, where REO shows what will be sent and asks you to confirm.");
         }
         throw new ToolError("Usage: /n8n status|workflows|executions [workflowId]|trigger <webhookPath> [json]");
       } catch (e) {

@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { apiGet, apiPost } from "@/lib/api";
 import { attachmentSummary, attachmentUrl, formatBytes } from "@/lib/chat";
 import type { AttachmentInfo } from "@/lib/chat";
+import { previewOf, type JsonPreview, type TablePreview } from "@/lib/preview";
 
 /** Mirrors the engine's list of files the OS may open (engine/src/chat/attachments.ts). */
 const OPENABLE = /\.(pdf|png|jpe?g|gif|webp|bmp|txt|md|markdown|csv|tsv|log|json|ya?ml|docx|xlsx|pptx|rtf)$/i;
@@ -123,6 +124,22 @@ export function FileCard({
   );
 }
 
+function DataPreview({ view }: { view: TablePreview | JsonPreview }) {
+  return (
+    <div className="max-h-[60vh] overflow-auto p-3 text-xs">
+      {view.kind === "json" ? (
+        <pre className="font-mono break-words whitespace-pre-wrap">{view.text}</pre>
+      ) : (
+        <table className="w-full text-left">
+          <thead><tr>{view.head.map((c, i) => <th key={i} className="border-b px-2 py-1 font-medium">{c}</th>)}</tr></thead>
+          <tbody>{view.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="border-b px-2 py-1 align-top break-words">{c}</td>)}</tr>)}</tbody>
+        </table>
+      )}
+      {view.more && <p className="text-muted-foreground mt-2">Only the first part is shown.</p>}
+    </div>
+  );
+}
+
 export function AttachmentViewer({ chatId, file, onClose }: { chatId: string | null; file: CardFile | null; onClose: () => void }) {
   const [text, setText] = React.useState<string | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -152,6 +169,9 @@ export function AttachmentViewer({ chatId, file, onClose }: { chatId: string | n
   }
 
   const canOpen = !!file?.id && OPENABLE.test(file.name);
+  const [asText, setAsText] = React.useState(false);
+  React.useEffect(() => setAsText(false), [file?.id]);
+  const preview = React.useMemo(() => (file && text ? previewOf(file.name, text) : null), [file, text]);
   return (
     <Dialog open={file !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="flex max-h-[85vh] w-full flex-col gap-3 sm:max-w-3xl">
@@ -175,6 +195,8 @@ export function AttachmentViewer({ chatId, file, onClose }: { chatId: string | n
             <p className="text-destructive p-4 text-sm">Could not load the file text.</p>
           ) : text === null ? (
             <p className="text-muted-foreground p-4 text-sm">Loading...</p>
+          ) : preview && !asText ? (
+            <DataPreview view={preview} />
           ) : text ? (
             <pre className="max-h-[60vh] overflow-auto p-4 font-mono text-xs break-words whitespace-pre-wrap">{text}</pre>
           ) : (
@@ -182,6 +204,11 @@ export function AttachmentViewer({ chatId, file, onClose }: { chatId: string | n
           )}
         </ScrollArea>
         <div className="flex justify-end gap-2">
+          {preview && (
+            <Button type="button" variant="ghost" aria-pressed={asText} onClick={() => setAsText((v) => !v)}>
+              {asText ? "Show preview" : "Show as text"}
+            </Button>
+          )}
           {canOpen && (
             <Button type="button" variant="outline" onClick={() => void openFile()}>
               <ExternalLink />

@@ -1,9 +1,11 @@
 // Pieces of a chat reply beyond its text: approval cards, links to what REO created, and the live card
 // of a background mission. Plain text only (no HTML rendering); buttons call back into the page.
+import * as React from "react";
 import { Check, Loader2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { createdKindLabel, createdView } from "@/lib/missions";
+import { onTechnicalChange, readTechnical, stepText } from "@/lib/step-labels";
 import type { ApprovalInfo, CreatedInfo, MissionInfo } from "@/lib/missions";
 
 const STATE_WORD: Record<ApprovalInfo["state"], string> = { pending: "Waiting for you", approved: "Approved", declined: "Declined", expired: "Not answered in time" };
@@ -51,6 +53,7 @@ export function CreatedLinks({ items, onOpenView }: { items: CreatedInfo[]; onOp
 /** The live card of a running mission in its chat. */
 export function MissionCard({ mission, onCancel, onDecide }: { mission: MissionInfo; onCancel: (id: string) => void; onDecide: (id: string, approve: boolean) => void }) {
   const last = mission.steps[mission.steps.length - 1];
+  const technical = React.useSyncExternalStore(onTechnicalChange, readTechnical);
   return (
     <div className="bg-muted/30 flex flex-col gap-2 rounded-2xl border p-3 text-sm" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -61,7 +64,7 @@ export function MissionCard({ mission, onCancel, onDecide }: { mission: MissionI
       <ul className="text-muted-foreground space-y-1 text-xs">
         {mission.steps.slice(-6).map((s) => (
           <li key={s.id} className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate">{s.label}</span>
+            <span className="min-w-0 truncate">{stepText(s.label, technical)}</span>
             <Badge variant={s.status === "error" ? "destructive" : s.status === "done" ? "default" : "secondary"}>{s.status}</Badge>
           </li>
         ))}

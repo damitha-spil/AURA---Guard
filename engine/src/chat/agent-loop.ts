@@ -208,9 +208,20 @@ export function parseReply(raw: string): Parsed {
   return { kind: "answer", text };
 }
 
-export function agentRules(webOn: boolean, roleNote?: string, extra: { create?: boolean; act?: boolean; todo?: boolean; ask?: boolean; set?: ToolSetId } = {}): string {
+/** A role pass never gets these: it cannot start another pass (depth 1), ask the owner, or keep the chat's list. */
+const NEVER_IN_ROLE_PASS: ReadonlySet<ToolName> = new Set<ToolName>(["run_agent", "ask_user", "update_todos"]);
+
+/**
+ * Delegation rule: a role pass may use only what is BOTH in the parent's allowed set and in the role's set, so it
+ * is never wider than its parent. Web, create and approval tools are therefore possible only if the parent has them.
+ */
+export function rolePassTools(parent: ReadonlySet<ToolName>, role: AgentId): Set<ToolName> {
+  return new Set((ROLE_TOOLS[role] ?? []).filter((t) => parent.has(t) && !NEVER_IN_ROLE_PASS.has(t)));
+}
+
+export function agentRules(webOn: boolean, roleNote?: string, extra: { create?: boolean; act?: boolean; todo?: boolean; ask?: boolean; set?: ToolSetId; only?: ReadonlySet<ToolName> } = {}): string {
   const setList = extra.set ? TOOL_SETS[extra.set] : "all";
-  const tools = TOOLS.filter((t) => webOn || !t.web).filter((t) => t.name !== "run_agent" || !roleNote)
+  const tools = TOOLS.filter((t) => webOn || !t.web).filter((t) => t.name !== "run_agent" || !roleNote).filter((t) => !extra.only || extra.only.has(t.name))
     .filter((t) => (!t.create || extra.create) && (!t.act || extra.act) && (!t.todo || extra.todo) && (!t.ask || extra.ask))
     .filter((t) => setList === "all" || t.create || t.act || t.todo || t.ask || t.web || t.name === "run_agent" || setList.includes(t.name));
   const writes = extra.create || extra.act;
@@ -334,6 +345,11 @@ const label = (name: string, args: Record<string, unknown>): string => {
   return `${name}${a ? `: ${a}` : ""}`;
 };
 
+/** Agent tools that have an exact repeatable tool line: the line, and the argument it takes. */
+const REPEATABLE: Partial<Record<ToolName, { action: string; arg: string }>> = {
+  list_dir: { action: "/ls", arg: "path" }, read_file: { action: "/read", arg: "path" }, find_text: { action: "/find", arg: "text" },
+};
+
 class Stop extends Error {
   result: AnswerResult;
   constructor(result: AnswerResult) {
@@ -362,6 +378,9 @@ export async function runAgent(input: AgentInput, d: AgentDeps): Promise<AnswerR
   const extra = { create: !!d.creations, act: !!d.actions, todo: !!d.todos, ask: true, set: toolSet };
   let asked: AnswerResult["needsInput"] | undefined;
   let acted = 0;
+  // The run's steps in order, for replay. Dropped as a whole when any step cannot be repeated exactly or fails.
+  const trail: { action: string; args: string[] }[] = [];
+  let repeatable = true;
   const cancelled = (): boolean => d.signal?.aborted === true;
 
   /** One model call; a secret block or backend error ends the whole run with a plain message. */
@@ -414,11 +433,18 @@ export async function runAgent(input: AgentInput, d: AgentDeps): Promise<AnswerR
     emit({ id: stepId, kind: "run", status: "running", label: lbl });
     let out: string;
     try {
-      out = tool === "run_agent" ? await subAgent(args) : truncate(await runTool(tool as ToolName, args, d), MAX_RESULT_CHARS);
+      out = tool === "run_agent" ? await subAgent(args, allowed) : truncate(await runTool(tool as ToolName, args, d), MAX_RESULT_CHARS);
     } catch (e) {
       const msg = e instanceof ToolError ? e.message : e instanceof Error ? e.message.slice(0, 300) : "The tool failed.";
       emit({ id: stepId, kind: "run", status: "error", label: lbl, detail: msg.slice(0, 200), ms: now() - ts });
+      repeatable = false;
       return `ERROR: ${msg}`;
+    }
+    if (tool !== "run_agent") {
+      const r = REPEATABLE[tool as ToolName];
+      const value = r ? args[r.arg] : undefined;
+      if (r && typeof value === "string" && value.trim() && !/[\r\n]/.test(value)) trail.push({ action: r.action, args: [value.trim()] });
+      else repeatable = false;
     }
     // A result that holds something the mask step would block stops the run, so nothing is sent.
     const m = maskOutgoing(out);
@@ -440,18 +466,18 @@ export async function runAgent(input: AgentInput, d: AgentDeps): Promise<AnswerR
   }
 
   /** A role pass: the same model, a role prompt and a narrower tool set. One after another, within the budgets. */
-  async function subAgent(args: Record<string, unknown>): Promise<string> {
+  async function subAgent(args: Record<string, unknown>, parent: ReadonlySet<ToolName>): Promise<string> {
     const id = str(args["agent"], 30) as AgentId;
     const spec = PREBUILT_AGENTS.find((a) => a.id === id);
     if (!spec) throw new ToolError("Unknown agent. Use one of the built-in roles.");
     if (subAgents >= MAX_SUB_AGENTS) throw new ToolError(`At most ${MAX_SUB_AGENTS} role passes per message.`);
     subAgents++;
     const task = str(args["task"], 600) || "Look at the user's question from your role.";
-    const allowed = new Set<ToolName>(ROLE_TOOLS[id].filter((t) => d.webOn || !TOOLS.find((x) => x.name === t)?.web));
+    const allowed = rolePassTools(parent, id);
     const system = [
       `You are the ${spec.name} (${spec.role}) role pass of ${PRODUCT_NAME}. You are the same language model as the main chat, playing this role; you are not a separate program.`,
       `Role: ${spec.description}`,
-      agentRules(d.webOn, `You may use only these tools: ${[...allowed].join(", ")}. At most ${MAX_SUB_STEPS} tool steps. Finish with a short plain-text finding for the main chat (under 250 words). Say plainly what you could not check.`),
+      agentRules(d.webOn, `You may use only these tools: ${[...allowed].join(", ")}. At most ${MAX_SUB_STEPS} tool steps. Finish with a short plain-text finding for the main chat (under 250 words). Say plainly what you could not check.`, { only: allowed }),
       UNTRUSTED_RULE,
     ];
     const entries: string[] = [];
@@ -531,7 +557,7 @@ export async function runAgent(input: AgentInput, d: AgentDeps): Promise<AnswerR
       : "";
     const createdText = describeCreated(made);
     const full = [text, createdText, used].filter(Boolean).join("\n\n");
-    return { ok: true, text: asked ? text : full, sources, ...(made.length ? { created: [...made] } : {}), ...(asked ? { needsInput: asked } : {}) };
+    return { ok: true, text: asked ? text : full, sources, ...(repeatable && !changed && !asked && final !== null && trail.length >= 2 ? { trail: [...trail] } : {}), ...(made.length ? { created: [...made] } : {}), ...(asked ? { needsInput: asked } : {}) };
   } catch (e) {
     if (e instanceof Stop) return e.result;
     throw e;

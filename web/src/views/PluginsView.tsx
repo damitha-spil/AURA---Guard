@@ -26,6 +26,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
+import { confirmedPost } from "@/lib/confirmed-post";
+import { McpAccess } from "@/components/app/mcp-access";
 
 interface PluginConfig {
   id: string;
@@ -98,7 +100,8 @@ interface ExternalMcpServer {
   args?: string[];
   url?: string;
   enabled: boolean;
-  discoveredTools: Array<{ name: string; description: string }>;
+  discoveredTools: Array<{ name: string; description: string; access?: "read" | "write" }>;
+  hasAuth?: boolean;
   lastConnectedAt?: string;
   lastError?: string;
 }
@@ -373,7 +376,7 @@ export function PluginsView() {
       return;
     }
     setComposioBusy(true);
-    const r = await apiPost("/api/composio/execute", { actionName: selectedAction.trim(), params });
+    const r = await confirmedPost("/api/composio/execute", { actionName: selectedAction.trim(), params });
     setComposioBusy(false);
     if (r.ok) {
       setComposioOutput(r.data);
@@ -430,7 +433,7 @@ export function PluginsView() {
       return;
     }
     setMcpBusyId(mcpCallTarget.serverId);
-    const r = await apiPost<{ ok: boolean; result?: unknown }>("/api/mcp-hub/call", {
+    const r = await confirmedPost<{ ok: boolean; result?: unknown }>("/api/mcp-hub/call", {
       serverId: mcpCallTarget.serverId,
       toolName: mcpCallTarget.toolName,
       args,
@@ -514,7 +517,7 @@ export function PluginsView() {
       }
     }
     setN8nBusy(true);
-    const r = await apiPost<{ ok: boolean; status: number }>("/api/n8n/trigger", {
+    const r = await confirmedPost<{ ok: boolean; status: number }>("/api/n8n/trigger", {
       pathOrUrl: webhookPath.trim(),
       payload,
     });
@@ -665,7 +668,7 @@ export function PluginsView() {
       return;
     }
     setNlmBusy(true);
-    const r = await apiPost<{ ok: boolean; status: number; sourceCount: number; targetUrl: string }>(
+    const r = await confirmedPost<{ ok: boolean; status: number; sourceCount: number; targetUrl: string }>(
       `/api/knowledge-providers/${encodeURIComponent(providerId)}/sync`,
       {
         snapshotId: nlmSnapshotId,
@@ -1130,6 +1133,9 @@ export function PluginsView() {
                   </div>
                   {s.lastError && <p className="text-destructive mt-1 text-xs">{s.lastError}</p>}
                 </CardHeader>
+                <CardContent className="pb-0">
+                  <McpAccess server={s} onChanged={(next) => setMcpServers((prev) => prev.map((x) => (x.id === next.id ? { ...x, ...next } : x)))} />
+                </CardContent>
                 {s.discoveredTools.length > 0 && (
                   <CardContent className="flex flex-wrap gap-1.5">
                     {s.discoveredTools.map((t) => (
