@@ -3,8 +3,10 @@
 // Sections: profile, metrics, packages and licences, coverage, trajectory, adapters, findings, gate.
 // Each section runs on its own; a section that throws is failed and the rest still run. A section's
 // status comes from its own value (partial stays partial), and a truncated source is partial.
-// The findings update (reconcile + save) runs inside one serialised store update. A stopped scan
-// saves nothing. A findings save followed by a failed snapshot save is reported as such.
+// The findings update (reconcile + save) runs inside one serialised store update. A stop is honoured
+// up to the first write, checked inside that write's serialised update; the scan then saves nothing.
+// After the first write a stop is ignored: findings and snapshot are both saved and reported as saved.
+// A findings save followed by a failed snapshot save is reported as such.
 
 import { openRepo, WORKTREE } from "../repos/repos.ts";
 import type { GuardConfig } from "../types.ts";
@@ -32,6 +34,18 @@ export class ScanSaveError extends Error {
     super(message);
     this.name = "ScanSaveError";
   }
+}
+
+/** Raised when a stop is honoured. It is only raised while nothing of this scan has been written. */
+class ScanStoppedError extends Error {
+  constructor() {
+    super("The scan was stopped before it finished. Nothing was saved.");
+    this.name = "ScanStoppedError";
+  }
+}
+
+function throwIfStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ScanStoppedError();
 }
 
 export interface ScanProgress {
@@ -191,7 +205,7 @@ export function scrubDeep<T>(value: T, roots: readonly string[]): T {
 }
 
 /**
- * Builds one snapshot and, unless the scan was stopped, saves it with its findings.
+ * Builds one snapshot and, unless the scan was stopped before the first write, saves it with its findings.
  * `branch` is any name the history key accepts: HEAD, a branch, a ref, a commit hash, or WORKTREE.
  */
 export async function buildSnapshot(cfg: GuardConfig, repoId: string, branch: string, opts: ScanOptions = {}, signal?: AbortSignal): Promise<ScanResult> {
@@ -204,7 +218,13 @@ export async function buildSnapshot(cfg: GuardConfig, repoId: string, branch: st
   const roots = [repo.path, cfg.dataDir, cfg.root].filter((r): r is string => typeof r === "string" && r.length > 0);
   const limits: LimitHit[] = [];
   const reasons: string[] = [];
-  const progress = (engine: string, status: string): void => opts.onProgress?.({ type: "step", engine, status });
+  const progress = (engine: string, status: string): void => {
+    try {
+      opts.onProgress?.({ type: "step", engine, status });
+    } catch {
+      // A listener only reports. Its failure must not stop a scan between the two writes.
+    }
+  };
 
   // 1. Source set. If it fails, every section that needs it fails with the same note.
   let source: SourceSet | null = null;
@@ -314,7 +334,7 @@ export async function buildSnapshot(cfg: GuardConfig, repoId: string, branch: st
     runs.push({ id, adapter, result, durationMs: Date.now() - t0 });
     progress(id, result.status);
   }
-  if (signal?.aborted) throw new Error("The scan was stopped before it finished. Nothing was saved.");
+  throwIfStopped(signal);
 
   // Class B scanners read the working folder at a later moment than the source read. If HEAD or the
   // worktree changed in between, their results may not match what was read: they are partial.
@@ -362,17 +382,19 @@ export async function buildSnapshot(cfg: GuardConfig, repoId: string, branch: st
         filesMeasured: r.result.filesMeasured,
       })),
     };
-    if (signal?.aborted) throw new Error("The scan was stopped before it finished. Nothing was saved.");
     const out = await updateFindings(cfg.dataDir, repoId, key, (previous) => {
       const rec = reconcile(previous, merged.findings, scan);
       limits.push(...rec.limits);
-      return { findings: scrubDeep(rec.findings, roots), result: { merged: merged.merged, counts: rec, findings: rec.findings } };
+      const next = { findings: scrubDeep(rec.findings, roots), result: { merged: merged.merged, counts: rec, findings: rec.findings } };
+      // The store writes as soon as this returns, so this is the last moment a stop can save nothing.
+      throwIfStopped(signal);
+      return next;
     }, createdAt);
     stored = scrubDeep(out.findings, roots);
     findingsSection = { status: "measured", note: "Findings reconciled and saved.", durationMs: 0, value: { merged: out.merged, counts: out.counts } };
     findingsOk = true;
   } catch (e) {
-    if (e instanceof Error && /stopped before it finished/.test(e.message)) throw e;
+    if (e instanceof ScanStoppedError) throw e;
     findingsSection = failed(e instanceof Error ? e.message : "Findings failed.");
   }
   progress("findings", findingsSection.status);
@@ -437,11 +459,12 @@ export async function buildSnapshot(cfg: GuardConfig, repoId: string, branch: st
     },
   }, roots);
 
-  // A stop that landed during the work saves nothing. This is the last check before writing the history.
-  if (signal?.aborted) throw new Error("The scan was stopped before it finished. Nothing was saved.");
+  // When the findings were written, the history follows even if a stop arrived since. When they were
+  // not, the history is the first write, so a stop is still honoured immediately before it.
   try {
-    await appendSnapshot(cfg.dataDir, snapshot);
+    await appendSnapshot(cfg.dataDir, snapshot, findingsOk ? undefined : () => throwIfStopped(signal));
   } catch (e) {
+    if (e instanceof ScanStoppedError) throw e;
     const why = e instanceof Error ? e.message : "unknown error";
     throw new ScanSaveError(findingsOk
       ? `The findings were saved, but the scan history could not be saved: ${why}`

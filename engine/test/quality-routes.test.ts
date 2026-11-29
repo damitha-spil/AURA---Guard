@@ -257,14 +257,14 @@ test("status PATCH: rules for reason, refused fixed, unknown ids, and a kept sta
     const url = `${h.base}/api/code-quality/findings/${target.id}`;
     const patch = (body: unknown): Promise<Response> => fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-    assert.equal((await patch({ repoId: "sample", status: "fixed" })).status, 400, "only a scan sets fixed");
-    assert.equal((await patch({ repoId: "sample", status: "false_positive" })).status, 400, "false positive needs a reason");
-    assert.equal((await patch({ repoId: "sample", status: "rejected", reason: "   " })).status, 400);
-    assert.equal((await patch({ repoId: "sample", status: "rejected", reason: "x".repeat(501) })).status, 400);
-    assert.equal((await patch({ repoId: "sample", status: "shrug" })).status, 400);
-    assert.equal((await fetch(`${h.base}/api/code-quality/findings/fnd-ffffffff`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", status: "accepted" }) })).status, 404);
+    assert.equal((await patch({ repoId: "sample", branch: "main", status: "fixed" })).status, 400, "only a scan sets fixed");
+    assert.equal((await patch({ repoId: "sample", branch: "main", status: "false_positive" })).status, 400, "false positive needs a reason");
+    assert.equal((await patch({ repoId: "sample", branch: "main", status: "rejected", reason: "   " })).status, 400);
+    assert.equal((await patch({ repoId: "sample", branch: "main", status: "rejected", reason: "x".repeat(501) })).status, 400);
+    assert.equal((await patch({ repoId: "sample", branch: "main", status: "shrug" })).status, 400);
+    assert.equal((await fetch(`${h.base}/api/code-quality/findings/fnd-ffffffff`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", branch: "main", status: "accepted" }) })).status, 404);
 
-    const ok = await patch({ repoId: "sample", status: "accepted", reason: "Known and planned" });
+    const ok = await patch({ repoId: "sample", branch: "main", status: "accepted", reason: "Known and planned" });
     assert.equal(ok.status, 200);
     assert.equal(((await ok.json()) as { finding: Finding }).finding.status, "accepted");
     const after = ((await (await fetch(`${h.base}/api/code-quality/findings?repoId=sample&branch=main`)).json()) as { findings: Finding[] }).findings;
@@ -338,7 +338,7 @@ test("status PATCH: a reason that is not text is a 400", async () => {
     const findings = ((await (await fetch(`${h.base}/api/code-quality/findings?repoId=sample&branch=main`)).json()) as { findings: Finding[] }).findings;
     const target = findings.find((f) => f.title.startsWith("Complex function"));
     assert.ok(target);
-    const r = await fetch(`${h.base}/api/code-quality/findings/${target.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", status: "accepted", reason: 5 }) });
+    const r = await fetch(`${h.base}/api/code-quality/findings/${target.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", branch: "main", status: "accepted", reason: 5 }) });
     assert.equal(r.status, 400);
   } finally {
     await h.close();
@@ -353,7 +353,7 @@ test("status PATCH on a damaged findings file is a 409 and the file is kept as i
     assert.equal((await scan(h)).status, 200);
     const file = join(h.cfg.dataDir, "code-quality", "findings", `${branchKey("sample", "main")}.json`);
     writeFileSync(file, "[[[", "utf8");
-    const r = await fetch(`${h.base}/api/code-quality/findings/fnd-0000000000000000`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", status: "accepted" }) });
+    const r = await fetch(`${h.base}/api/code-quality/findings/fnd-0000000000000000`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoId: "sample", branch: "main", status: "accepted" }) });
     assert.equal(r.status, 409);
     assert.equal(readFileSync(file, "utf8"), "[[[");
   } finally {
@@ -389,6 +389,76 @@ test("a confirm request carries the adapter list, so its token cannot start a di
     const body = (await r.json()) as { sends: { adapters: string[]; network: { osv?: boolean } } };
     assert.deepEqual(body.sends.adapters, ["measure-code"]);
     assert.equal(body.sends.network.osv, true);
+  } finally {
+    await h.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+/** The same complex function on main and on a second branch: one finding id, two stored copies. */
+async function twoBranches(): Promise<{ repo: string; h: Harness; id: string; copy: (branch: string) => Promise<Finding | undefined> }> {
+  const repo = makeRepo({ "src/complex.ts": complexSource() });
+  git(repo, "branch", "feature/other");
+  const h = await harness(repo);
+  assert.equal((await scan(h)).status, 200);
+  assert.equal((await scan(h, { branch: "feature/other" })).status, 200);
+  const copy = async (branch: string): Promise<Finding | undefined> => {
+    const r = await fetch(`${h.base}/api/code-quality/findings?repoId=sample&branch=${encodeURIComponent(branch)}`);
+    return ((await r.json()) as { findings: Finding[] }).findings.find((f) => f.title.startsWith("Complex function"));
+  };
+  const id = (await copy("main"))!.id;
+  assert.equal((await copy("feature/other"))?.id, id, "the same finding has the same id on both branches");
+  return { repo, h, id, copy };
+}
+
+const patchJson = (body: unknown): RequestInit => ({ method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+test("status PATCH changes only the named branch, with the branch name canonicalised", async () => {
+  const { repo, h, id, copy } = await twoBranches();
+  try {
+    const url = `${h.base}/api/code-quality/findings/${id}`;
+    const other = await fetch(url, patchJson({ repoId: "sample", branch: "refs/heads/feature/other", status: "accepted", reason: "on other" }));
+    assert.equal(other.status, 200);
+    assert.equal(((await other.json()) as { finding: Finding }).finding.branch, "feature/other");
+    assert.equal((await copy("feature/other"))?.status, "accepted");
+    assert.equal((await copy("main"))?.status, "new", "main is untouched");
+
+    // HEAD is main here.
+    const head = await fetch(url, patchJson({ repoId: "sample", branch: "HEAD", status: "rejected", reason: "on main" }));
+    assert.equal(head.status, 200);
+    assert.equal(((await head.json()) as { finding: Finding }).finding.branch, "main");
+    assert.equal((await copy("main"))?.statusReason, "on main");
+    assert.equal((await copy("feature/other"))?.statusReason, "on other", "feature/other is untouched");
+  } finally {
+    await h.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("status PATCH needs a branch, and is a 404 when the finding is not on it", async () => {
+  const { repo, h, id, copy } = await twoBranches();
+  try {
+    const url = `${h.base}/api/code-quality/findings/${id}`;
+    assert.equal((await fetch(url, patchJson({ repoId: "sample", status: "accepted" }))).status, 400, "no branch");
+    assert.equal((await fetch(url, patchJson({ repoId: "sample", branch: "  ", status: "accepted" }))).status, 400, "blank branch");
+    assert.equal((await fetch(url, patchJson({ repoId: "sample", branch: "feature/never-scanned", status: "accepted" }))).status, 404);
+    assert.equal((await copy("main"))?.status, "new");
+    assert.equal((await copy("feature/other"))?.status, "new");
+  } finally {
+    await h.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("file-defect uses the named branch's copy only, and is a 404 on a branch without the finding", async () => {
+  const { repo, h, id } = await twoBranches();
+  try {
+    const url = `${h.base}/api/code-quality/findings/${id}/defect`;
+    assert.equal((await fetch(url, json({ repoId: "sample", severity: "high" }))).status, 400, "no branch");
+    assert.equal((await fetch(url, json({ repoId: "sample", branch: "feature/never-scanned", severity: "high" }))).status, 404);
+    const filed = await fetch(url, json({ repoId: "sample", branch: "refs/heads/feature/other", severity: "high" }));
+    assert.equal(filed.status, 200);
+    assert.equal(((await filed.json()) as { defect: { branch: string } }).defect.branch, "feature/other");
   } finally {
     await h.close();
     rmSync(repo, { recursive: true, force: true });

@@ -13,10 +13,73 @@ import { apiHurlRunner, apiSchemathesisFuzz, qaK6SmokeLoad } from "../qa/api_and
 import { secDependencyCves, secGitleaksHistory, secNucleiLocal, secSemgrepScan } from "../qa/devsecops_suite.ts";
 import { qaA11yTreeSnapshot, qaAxeAudit, qaLighthouseBudget, qaVisionGroundScreen, qaVisualDiff } from "../qa/visual_and_a11y.ts";
 import { qeArchBoundaries, qeDeadCodeScan, qeMutationScore, reviewAstGrep } from "../qe/tier0_suite.ts";
+import {
+  ackLiveAction,
+  createLivePage,
+  getLivePage,
+  getLivePageTemplate,
+  listLiveActions,
+  listLiveDisplays,
+  patchLivePageState,
+  pushPageToDisplays,
+  sayOnLivePage,
+  updateLivePage,
+} from "../live-pages/store.ts";
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const bool = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : undefined);
+const plainObj = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+
+function runLivePageCreate(dataDir: string, args: Record<string, unknown>) {
+  const id = str(args["id"]);
+  const title = str(args["title"]);
+  const templateId = str(args["templateId"]);
+  const html = typeof args["html"] === "string" ? args["html"] : undefined;
+  const displayId = str(args["displayId"]);
+  const state = args["state"] !== undefined ? plainObj(args["state"]) : undefined;
+  if (args["state"] !== undefined && !state) {
+    throw new Error("state must be a plain object.");
+  }
+  if (displayId) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(displayId)) {
+      throw new Error("Invalid displayId: must match /^[a-z0-9][a-z0-9_-]{0,79}$/i.");
+    }
+    if (!listLiveDisplays(dataDir).some((d) => d.id === displayId)) {
+      throw new Error(`Live display "${displayId}" not found.`);
+    }
+  }
+  const existing = id ? getLivePage(dataDir, id) : null;
+  let nextHtml = html;
+  if (existing && templateId && nextHtml === undefined && existing.templateId !== templateId) {
+    const tpl = getLivePageTemplate(templateId);
+    if (!tpl) throw new Error(`Unknown live page template "${templateId}".`);
+    nextHtml = tpl.html;
+  }
+  const page = existing
+    ? updateLivePage(dataDir, existing.id, {
+        ...(title ? { title } : {}),
+        ...(templateId ? { templateId } : {}),
+        ...(nextHtml !== undefined ? { html: nextHtml } : {}),
+        ...(state !== undefined ? { state } : {}),
+      })
+    : createLivePage(dataDir, {
+        ...(id ? { id } : {}),
+        ...(title ? { title } : {}),
+        ...(templateId ? { templateId } : {}),
+        ...(html !== undefined ? { html } : {}),
+        ...(state !== undefined ? { state } : {}),
+      });
+  if (!page) throw new Error(`Live page "${id}" not found.`);
+  if (displayId) {
+    pushPageToDisplays(dataDir, page.id, { displayId });
+  }
+  const renderPath = `/api/live-pages/${encodeURIComponent(page.id)}/render${
+    displayId ? `?displayId=${encodeURIComponent(displayId)}` : ""
+  }`;
+  return { page, renderPath };
+}
 
 export async function executeReoTool(
   cfg: GuardConfig,
@@ -200,6 +263,51 @@ export async function executeReoTool(
         ...(str(args["goal"]) ? { goal: str(args["goal"]) } : {}),
         ...(num(args["maxSteps"]) !== undefined ? { maxSteps: num(args["maxSteps"]) } : {}),
       });
+    case "live_page_create":
+      return runLivePageCreate(cfg.dataDir, args);
+    case "live_page_patch": {
+      const id = str(args["id"]) ?? "";
+      if (!id) throw new Error("id is required.");
+      const patch = plainObj(args["patch"]);
+      if (!patch) throw new Error("State patch must be a plain object.");
+      const page = patchLivePageState(cfg.dataDir, id, patch);
+      if (!page) throw new Error(`Live page "${id}" not found.`);
+      return { page };
+    }
+    case "live_page_say": {
+      const id = str(args["id"]) ?? "";
+      if (!id) throw new Error("id is required.");
+      if (typeof args["message"] !== "string") throw new Error("message is required.");
+      const page = sayOnLivePage(cfg.dataDir, id, args["message"]);
+      if (!page) throw new Error(`Live page "${id}" not found.`);
+      return { page };
+    }
+    case "live_page_actions": {
+      const pageId = str(args["pageId"]);
+      const rawStatus = str(args["status"]);
+      const status = rawStatus === "pending" || rawStatus === "acked" || rawStatus === "failed" ? rawStatus : undefined;
+      if (rawStatus && !status) {
+        throw new Error(`Invalid status "${rawStatus}": expected "pending", "acked", or "failed".`);
+      }
+      return {
+        actions: listLiveActions(cfg.dataDir, {
+          ...(pageId ? { pageId } : {}),
+          ...(status ? { status } : {}),
+        }),
+      };
+    }
+    case "live_page_ack": {
+      const actionId = str(args["actionId"]) ?? "";
+      if (!actionId) throw new Error("actionId is required.");
+      const failed = bool(args["failed"]);
+      const note = typeof args["note"] === "string" ? args["note"] : undefined;
+      const action = ackLiveAction(cfg.dataDir, actionId, {
+        ...(failed !== undefined ? { failed } : {}),
+        ...(note !== undefined ? { note } : {}),
+      });
+      if (!action) throw new Error(`Live action "${actionId}" not found.`);
+      return { action };
+    }
     default:
       if (toolId.startsWith("mcp__")) {
         const rest = toolId.slice("mcp__".length);

@@ -578,6 +578,31 @@ export function buildServer(db: Db | null, scope: Scope, cfg?: GuardConfig): Mcp
     goal: z.string().optional(),
     maxSteps: z.number().int().min(1).max(10).optional(),
   });
+  registerReo("live_page_create", "Create or update a two-way interactive Live Page (template or HTML) and return { page, renderPath }.", {
+    title: z.string(),
+    id: z.string().optional(),
+    templateId: z.string().optional(),
+    html: z.string().optional(),
+    state: z.record(z.string(), z.unknown()).optional(),
+    displayId: z.string().optional(),
+  });
+  registerReo("live_page_patch", "Patch JSON state on an existing Live Page and increment its revision.", {
+    id: z.string(),
+    patch: z.record(z.string(), z.unknown()),
+  });
+  registerReo("live_page_say", "Show a status or answer banner message on an existing Live Page.", {
+    id: z.string(),
+    message: z.string(),
+  });
+  registerReo("live_page_actions", "List pending or recent two-way user actions sent from Live Pages.", {
+    pageId: z.string().optional(),
+    status: z.enum(["pending", "acked", "failed"]).optional(),
+  });
+  registerReo("live_page_ack", "Mark a Live Page user action as acknowledged or failed with an optional note.", {
+    actionId: z.string(),
+    failed: z.boolean().optional(),
+    note: z.string().optional(),
+  });
 
   return server;
 }

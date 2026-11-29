@@ -6,6 +6,23 @@
 
 ---
 
+## Live Pages (`Aaryan-Kapoor/it` two-way interactive surfaces), 2026-11-30 (Antigravity)
+
+- **What:** Implemented `Aaryan-Kapoor/it`-inspired two-way interactive Live Pages natively inside SPIL REO:
+  - **Client SDK (`engine/src/live-pages/sdk.ts`)**: `buildLivePageSdkScript` & `renderSandboxedLivePageHtml` providing `window.It` / `window.ReoSurface` (`It.state`, `It.action`, `It.stage`, `It.commit`, `[data-it-bind]`, `[data-it-say]`, `it:fault` error capture, and 2s `/pulse` polling in `standalone` mode) with safe inline JSON escaping (`safeInlineJson`).
+  - **Persistent Store (`engine/src/live-pages/store.ts`)**: Bounded store (`MAX_LIVE_PAGES = 100`, `MAX_LIVE_ACTIONS = 500`, `MAX_LIVE_DISPLAYS = 20`, `MAX_PAGE_HTML_BYTES = 256 * 1024`), built-in templates (`pr-review-board`, `qa-signoff`, `defect-triage`, `blank`), `maskDeep`/`maskOutgoing` secret masking, action queue with stale-revision conflict detection + `ackLiveAction`, and display pairing/locking/`agents_off` enforcement (`pushPageToDisplays`).
+  - **HTTP & Standalone Routes (`engine/src/server/live-pages-routes.ts`, `engine/src/server/server.ts`)**: Mounted `/api/live-pages/*` (including `POST /api/live-pages/:id/open` to launch in system browser) and authenticated `GET /live/:id` returning standalone HTML with strict `Content-Security-Policy` (`frame-ancestors 'none'`).
+  - **Agent & MCP Tools (`engine/src/tools/registry.ts`, `engine/src/tools/execute.ts`, `engine/src/mcp/server.ts`)**: Added `live_page_create`, `live_page_patch`, `live_page_say`, `live_page_actions`, and `live_page_ack` for `dev` and `qa` scopes (`mcp.test.ts` updated to `58` dev tools).
+  - **Studio UI (`web/src/views/LivePagesView.tsx`, `web/src/App.tsx`)**: Added **Live Pages** to `SIDEBAR_NAV` (`live-pages`) as a pure-React studio (compliance with `web-safety.test.ts` — zero `<iframe>`, `srcDoc`, or `dangerouslySetInnerHTML`) with live `It.state` cards, quick `It.action` dispatch, `It.say` banner, HTML source editor, Paired Displays manager, Action Queue (`Ack` / `Fail` / `Send to Chat`), and **Open Interactive Page in Browser** button.
+- **Checks:**
+  - `npx tsc -p engine --noEmit`: exit 0.
+  - `node --experimental-strip-types --test engine/test/live-pages.test.ts engine/test/mcp.test.ts engine/test/web-safety.test.ts engine/test/waves-all.test.ts engine/test/confirm.test.ts`: 21/21 passed.
+  - `npm run web:build` (`tsc -b && vite build`): exit 0 (`LivePagesView` chunk built in 5.26s).
+- **Not verified:** Live WebView2 UI interaction on the new **Live Pages** page and opening `/live/:id` in a live browser window.
+- **Next:** Reload or restart SPIL REO and open **Live Pages** in the sidebar to create surfaces, patch `It.state`, pair displays, or launch `/live/:id` in the browser.
+
+---
+
 ## Claude-style dark charcoal surface palette, 2026-11-30 (Antigravity)
 
 - **What:** Updated `.dark` neutral surface tokens in `web/src/index.css` to match Claude's dark mode charcoal palette (`--background: #191919`, `--card`/`--popover`/`--sidebar: #1f1f1f`, `--muted: #242424`, `--secondary: #262626`, `--accent`/`--sidebar-accent: #2a2a2a`), leaving all accent colors, theme presets, light mode, and layout untouched.
@@ -36,6 +53,13 @@
 
 ## Code quality: plan and agents started, 2026-11-29 (Claude, main session)
 
+- **New owner request:** better Pull request detail, conflicts and issues. Sonnet agent started beside 2C.
+- **Engine bugs fixed** (wrong-branch status, partial save on cancel); tests and probes rerun. 2C running.
+- **2B accepted** (build ok; 311/312, the one failure is LivePagesView.tsx from other work in this folder). **Running:** 2C (Haiku high) and two engine bug fixes (Sonnet).
+- **Owner:** 2C and 2D go to Haiku agents, high effort, after 2B, one after the other.
+- **Owner: finish it completely.** Order: 2B (running, Sonnet), 2C, 2D, phase 3. No commit or push.
+- **2A accepted:** 342 of 342 tests pass. Known rule misses are in the ai-log. **Next:** 2B screen, waiting for Antigravity to finish with web/src/App.tsx.
+- **2A round 2 verified (main session):** probes correct; 329 of 330 tests pass; offline scan of REO stable. Round 3 in progress (rule false positives). rsi.test.ts:128 type error belongs to the other tool's work.
 - **What:** Plan in docs/plans/code-quality.md. Phase 1 coding in progress by Haiku agents (medium effort). Found: the mutation score runs no mutants; OSV severities are hard-coded; missing repos pass.
 - **Checks:** code reading only. **Commit:** not committed.
 - **Added:** the owner's harness brainstorm is merged into the plan; phases 1D (profile) and 1E (findings) started.
@@ -47,7 +71,7 @@
 - **1D:** profile.ts delivered, 22 tests pass; sent back for Java support and for empty results that read as measured.
 - **1E, second version:** 83 tests pass; a probe found cross-repo and conflicting-run false fixes and split duplicates. Sent back.
 - **2026-11-30:** agents stopped at the usage limit and were resumed on the owner's request. Both tsc exit 0 on the unfinished work.
-- **1D, second version:** 31 tests pass; right on real repos except that shapes-service's Spring Boot test starter (108 test files) was missed. Sent back for that.
+- **1D, second version:** 31 tests pass; right on real repos except that a local Java repo's Spring Boot test starter (108 test files) was missed. Sent back for that.
 - **1E accepted** (98 tests and ten probes, rerun). **1F:** 63 of 63 affected and caller tests pass, test tsc exit 0 (rerun); last step in progress: osv-scanner --all-packages. **2A started** (snapshot, gate, routes, review verdict).
 - **1D accepted:** 40 tests pass and real repos rerun.
 - **1B and 1F accepted:** 62 of 62 tests pass with the external scanners off PATH. Real osv-scanner run not verified. Tests use whatever scanner is on PATH, so they can reach the network; make them hermetic in phase 3. cli-runner reports a killed scanner as exit 1 (agent's finding).
@@ -1344,7 +1368,7 @@ Clean-room from written descriptions; the SPIL AURA repo was not opened.
   command, `AURA_GUARD_*` env vars (with `QSB_*` aliases), plugin id `aura-guard`, extension id
   `aura-guard-companion`.
 - Local config (git-ignored): `guard.config.local.json` lists the repos: spil-aura, pdf-svg-parser,
-  shapes-core, shapes-service, erp-mcp (edit to trim). Old department data was moved aside to
+  shapes-core, a local Java repo, erp-mcp (edit to trim). Old department data was moved aside to
   `data/_departments-removed-2026-11-20/` (indexes, two test chats, QA test artifacts): delete it when
   you like. Vault, index and chats are the same files as before.
 - Repo rename checklist: rename the GitHub repo (suggested `spil-aura-qa-bot`) in Settings, then

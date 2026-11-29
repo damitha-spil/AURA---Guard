@@ -63,6 +63,8 @@ export interface SnapshotSummary {
 
 export interface FindingPatchRequest {
   repoId: string;
+  /** The finding has the same id on every branch; only this branch's copy changes. */
+  branch: string;
   status: SettableStatus;
   reason?: string;
 }
@@ -254,6 +256,7 @@ export async function handleCodeQualityRoute(c: CodeQualityRouteContext): Promis
       if (!FINDING_ID.test(id)) throw new HttpError(404, "No such finding.");
       const body = await readJson(req);
       const repoId = repoIdOf(cfg, body["repoId"]);
+      const branch = await keyOf(cfg, repoId, text(body["branch"], "branch", MAX_ID_CHARS));
       const status = body["status"];
       if (typeof status !== "string" || !(SETTABLE as readonly string[]).includes(status)) {
         throw new HttpError(400, `status must be one of: ${SETTABLE.join(", ")}. "fixed" is set only by a later scan.`);
@@ -265,8 +268,8 @@ export async function handleCodeQualityRoute(c: CodeQualityRouteContext): Promis
       const needsReason = status === "rejected" || status === "false_positive" || status === "suppressed";
       if (needsReason && !reason?.trim()) throw new HttpError(400, `Status "${status}" needs a reason.`);
       try {
-        const updated = await updateFindingStatus(cfg.dataDir, repoId, id, status as SettableStatus, reason, new Date().toISOString());
-        if (!updated) throw new HttpError(404, "No such finding.");
+        const updated = await updateFindingStatus(cfg.dataDir, repoId, branch, id, status as SettableStatus, reason, new Date().toISOString());
+        if (!updated) throw new HttpError(404, "No such finding on this branch.");
         return json(200, { finding: updated });
       } catch (e) {
         // A damaged store is a conflict that a person must fix, not a bad request. The file is kept as it is.

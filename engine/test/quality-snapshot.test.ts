@@ -277,7 +277,7 @@ test("a human status survives a second scan of unchanged code", async () => {
     const first = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
     const complexity = first.findings.find((f) => f.title.startsWith("Complex function"));
     assert.ok(complexity, "the 20-branch function is reported");
-    const rejected = await updateFindingStatus(cfg.dataDir, "sample", complexity.id, "rejected", "Intended: a lookup table", "2026-11-30T09:00:00.000Z");
+    const rejected = await updateFindingStatus(cfg.dataDir, "sample", "main", complexity.id, "rejected", "Intended: a lookup table", "2026-11-30T09:00:00.000Z");
     assert.equal(rejected?.status, "rejected");
 
     const second = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
@@ -318,6 +318,64 @@ test("a stopped scan throws and saves nothing", async () => {
     await assert.rejects(buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] }, ac.signal), /stopped/);
     assert.equal(listSnapshots(cfg.dataDir, "sample", "main").length, 0);
     assert.equal(getSnapshot(cfg.dataDir, "sample", "qs-none-0000"), null);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a cancel that lands after the findings are written still saves the snapshot and reports it saved", async () => {
+  const repo = makeRepo({ "src/complex.ts": complexSource() });
+  const cfg = cfgFor(repo);
+  const ac = new AbortController();
+  const steps: string[] = [];
+  try {
+    // The "findings" step is reported right after the findings file is written.
+    const out = await buildSnapshot(cfg, "sample", "main", {
+      adapters: ["measure-code"],
+      onProgress: (p) => {
+        steps.push(p.engine);
+        if (p.engine === "findings") ac.abort();
+      },
+    }, ac.signal);
+    assert.ok(ac.signal.aborted, "the cancel landed during the save");
+    assert.ok(loadFindings(cfg.dataDir, "sample", "main").length > 0);
+    assert.deepEqual(listSnapshots(cfg.dataDir, "sample", "main").map((s) => s.id), [out.snapshot.id]);
+    assert.equal(steps.at(-1), "saved");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("a progress listener that fails after the first write does not leave a half-saved scan", async () => {
+  const repo = makeRepo({ "src/complex.ts": complexSource() });
+  const cfg = cfgFor(repo);
+  try {
+    await buildSnapshot(cfg, "sample", "main", {
+      adapters: ["measure-code"],
+      onProgress: (p) => {
+        if (p.engine === "findings") throw new Error("the listener failed");
+      },
+    });
+    assert.equal(listSnapshots(cfg.dataDir, "sample", "main").length, 1);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("when the findings could not be written, a cancel before the history write saves nothing", async () => {
+  const repo = makeRepo({ "src/app.ts": SIMPLE_SOURCE });
+  const cfg = cfgFor(repo);
+  try {
+    await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
+    const file = join(cfg.dataDir, "code-quality", "findings", `${branchKey("sample", "main")}.json`);
+    writeFileSync(file, "[[[", "utf8");
+    const ac = new AbortController();
+    await assert.rejects(
+      buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"], onProgress: (p) => { if (p.engine === "findings") ac.abort(); } }, ac.signal),
+      /stopped before it finished\. Nothing was saved/,
+    );
+    assert.equal(listSnapshots(cfg.dataDir, "sample", "main").length, 1, "only the first scan is in the history");
+    assert.equal(readFileSync(file, "utf8"), "[[[");
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
