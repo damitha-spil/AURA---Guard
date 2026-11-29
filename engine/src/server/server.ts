@@ -178,6 +178,8 @@ import { createPullLister } from "../prs/pulls.ts";
 import { createPrRoutes } from "../prs/pr-routes.ts";
 import { browserCommand, createRepoRoutes, defaultLaunch } from "../repos/routes.ts";
 import type { RepoRouteDeps } from "../repos/routes.ts";
+import { handleCodeReviewRoute } from "./code-review-routes.ts";
+import type { ReviewProviderDeps } from "../review/providers-hub.ts";
 import { loadPrices } from "../usage/prices.ts";
 import { readUsage } from "../usage/record.ts";
 import { RANGES, usageReport } from "../usage/report.ts";
@@ -265,6 +267,8 @@ export interface ServerDeps {
   limits?: LimitsOptions;
   /** Access used by the repo and pull request routes: tests inject fakes. */
   repos?: RepoRouteDeps;
+  /** Access used by the code review provider hub: tests inject fakes. */
+  codeReviewProviders?: ReviewProviderDeps;
   /** Opens a stored attachment with the OS default app: tests inject a fake. */
   openFile?: (command: string, args: string[]) => Promise<void>;
 }
@@ -407,6 +411,21 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
     const dcfg = cfg;
     if (await repoRoutes({ req, res, path, method, cfg, complete: deps.complete, openIndex })) return;
     if (await prRoutes({ req, res, path, method, cfg })) return;
+    if (
+      await handleCodeReviewRoute({
+        req,
+        res,
+        path,
+        method,
+        cfg,
+        complete: deps.complete,
+        openIndex,
+        confirmGate,
+        ...(deps.codeReviewProviders ? { providers: deps.codeReviewProviders } : {}),
+      })
+    ) {
+      return;
+    }
     // Cheap liveness answer for the app's connection check: no index, files or model.
     if (path === "/api/ping" && method === "GET") return json(res, 200, { ok: true });
     if (path === "/api/health/tools" && method === "GET") {
@@ -1743,11 +1762,11 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       return json(res, 200, { defect: rec });
     }
 
-    // XLSX, Word and CSV downloads. There is no PDF writer: the printable report is HTML, printed to PDF by the person.
+    // XLSX, Word, CSV and PDF downloads (the PDF is a real file, written by util/pdf.ts).
     if (path === "/api/export" && method === "POST") {
       const body = await readJson(req);
       try {
-        return json(res, 200, exportFile(dcfg, { kind: body["kind"], format: body["format"], runId: body["runId"], ids: body["ids"], text: body["text"] }));
+        return json(res, 200, await exportFile(dcfg, { kind: body["kind"], format: body["format"], runId: body["runId"], ids: body["ids"], text: body["text"] }));
       } catch (e) {
         if (e instanceof ExportError) throw new HttpError(400, e.message);
         throw e;

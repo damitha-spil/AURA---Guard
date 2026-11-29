@@ -70,10 +70,10 @@ import { AgentSwarm, type SwarmState } from "@/components/app/agent-swarm";
 import { isSwarmMission } from "@/lib/chat-route";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/lib/appearance";
-import { ClarifyChoices, ContextMeter, RepeatSuggestion, SkillPicker, SlowNotice, TodoPanel } from "@/components/app/composer-extras";
+import { ClarifyChoices, RepeatSuggestion, SkillPicker, SlowNotice, TodoPanel } from "@/components/app/composer-extras";
 import type { Activity, Clarify, PickedSkill, Todo } from "@/components/app/composer-extras";
 import { OnboardingChecklist } from "@/components/app/onboarding";
-import { ExportButtons } from "@/components/app/export-buttons";
+import { AnswerDocument } from "@/components/app/export-buttons";
 import { meter } from "@/lib/context-meter";
 import { kindOfName, triage } from "@/lib/preview";
 import { friendlyStep } from "@/lib/step-labels";
@@ -914,11 +914,6 @@ export function WorkspaceView({
     inputRef.current?.focus();
   }
 
-  // One short line when a quick, low-effort model is picked: it answers fast but plans and checks less.
-  const pickedModelLabel = brain?.picked ? brain.models.catalogue.find((m) => m.id === brain.models.current[brain.picked!])?.label ?? brain.models.current[brain.picked!] ?? "" : "";
-  const slowHint = /\b(low|lite|flash|mini|haiku|nano)\b/i.test(pickedModelLabel)
-    ? "A low-effort model answers quickly but thinks less. For multi-step work, pick a stronger model in the model menu."
-    : "";
 
   const modelPicker = brain ? (
     <ChatModelPicker
@@ -1253,15 +1248,6 @@ export function WorkspaceView({
           )}
         </div>
       </form>
-      <p className="text-muted-foreground mt-2 text-center text-xs" title={HISTORY_NOTE}>
-        Enter to send · Shift+Enter new line · Up arrow for earlier messages
-      </p>
-      <ContextMeter value={contextNow} />
-      {slowHint && (
-        <p className="text-muted-foreground mt-1 text-center text-xs">
-          {slowHint}
-        </p>
-      )}
     </div>
   );
 
@@ -1396,15 +1382,16 @@ export function WorkspaceView({
       </div>
 
       {empty ? (
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="mx-auto flex min-h-full w-full max-w-(--chat-width,48rem) flex-col justify-center gap-6 px-4 py-8">
-            <div className="flex flex-col items-center gap-2">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+          <div className="mx-auto my-auto flex w-full max-w-(--chat-width,48rem) flex-col gap-4 px-4 py-4 sm:gap-5">
+            <div className="flex flex-col items-center gap-1.5">
               <ErrorBoundary what="The animation" fallback={<BrandAvatar className="size-16" />}>
                 <React.Suspense fallback={<BrandAvatar className="size-16" />}>
                   <ReoBot3D
                     active={active && empty}
                     typing={input.trim().length > 0}
                     gazeX={presetGaze}
+                    className="h-36 w-48 sm:h-40 sm:w-56"
                   />
                 </React.Suspense>
               </ErrorBoundary>
@@ -1434,7 +1421,7 @@ export function WorkspaceView({
               ))}
             </div>
           </div>
-        </ScrollArea>
+        </div>
       ) : (
         <>
           <ScrollArea className="min-h-0 flex-1">
@@ -1539,13 +1526,15 @@ export function WorkspaceView({
                           ))}
                         </div>
                       )}
+                      {m.text && !m.error && !m.pending && !m.streaming && (
+                        <AnswerDocument request={messages[i - 1]?.role === "user" ? messages[i - 1]!.text : ""} answer={m.text} />
+                      )}
                       {!m.pending && (
                         <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                           <Button variant="ghost" size="sm" className="-ml-2 h-7 text-xs" onClick={() => copy(m.text)}>
                             <Copy />
                             Copy
                           </Button>
-                          {m.text && !m.error && <ExportButtons what="this answer" formats={["docx"]} body={{ kind: "answer", text: m.text }} />}
                         </div>
                       )}
                     </div>

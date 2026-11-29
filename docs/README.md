@@ -20,6 +20,7 @@ Central directory of architecture, design, planning, and technical reference doc
 
 | Document | Topic |
 |---|---|
+| [playbook.md](playbook.md) | Operating playbook: setup, daily routine, common jobs, Full QA cautions, what REO will not do, checks |
 | [brain-settings.md](brain-settings.md) | Multi-backend model settings (CLI subscriptions + 15 HTTPS OpenAI-compat & Anthropic API providers), encrypted OS key storage |
 | [qa-agent.md](qa-agent.md) | QA sub-agent targeting, risk analysis, test cases, and evidence collection |
 | [qa-tool-research.md](qa-tool-research.md) | Research notes on QA/UIA/CUA automation tooling |

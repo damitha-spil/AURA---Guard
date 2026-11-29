@@ -249,9 +249,9 @@ export function DefectsView() {
             </Button>
             <Button onClick={() => exportPdf(shareable)} disabled={shareable.length === 0}>
               <Download />
-              Printable report (print to PDF)
+              HTML report
             </Button>
-            <ExportButtons what="the defect report" formats={["xlsx", "docx"]} disabled={shareable.length === 0} body={{ kind: "defects", ids: shareable.map((d) => d.id) }} />
+            <ExportButtons what="the defect report" formats={["pdf", "xlsx", "docx"]} disabled={shareable.length === 0} body={{ kind: "defects", ids: shareable.map((d) => d.id) }} />
           </>
         }
       />
@@ -552,7 +552,7 @@ export function DefectsView() {
                     Mark {st.replace("_", " ")}
                   </Button>
                 ))}
-                {!selected.sample && <Button size="sm" onClick={() => exportPdf([selected])}>Printable report</Button>}
+                {!selected.sample && <ExportButtons what="this defect" formats={["pdf"]} body={{ kind: "defects", ids: [selected.id] }} />}
               </SheetFooter>
             </>
           )}

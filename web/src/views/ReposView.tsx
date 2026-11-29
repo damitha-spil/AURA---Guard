@@ -231,11 +231,13 @@ function Detail({
   onBack,
   onOpenPulls,
   onOpenLibrary,
+  onOpenCodeReview,
 }: {
   repo: Repo;
   onBack: () => void;
   onOpenPulls: (repoId: string) => void;
   onOpenLibrary?: (repoId: string, branch?: string) => void;
+  onOpenCodeReview?: (repoId: string, branch?: string) => void;
 }) {
   const [reload, setReload] = React.useState(0);
   const [base, setBase] = React.useState(repo.branch ?? "HEAD");
@@ -370,6 +372,12 @@ function Detail({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenCodeReview && (
+              <Button type="button" size="sm" onClick={() => onOpenCodeReview(repo.id, targetLibBranch)}>
+                <SearchCheck />
+                Code Review Branch
+              </Button>
+            )}
             <Button type="button" size="sm" variant={activeLibSnap ? "outline" : "default"} onClick={() => void scanSelectedBranchToLibrary()} disabled={scanningLib}>
               <RefreshCw className={scanningLib ? "animate-spin" : ""} />
               {scanningLib ? "Scanning..." : activeLibSnap ? "Refresh Library Snapshot" : "Scan Branch to Library"}
@@ -442,9 +450,11 @@ function Detail({
 export function ReposView({
   onOpenPulls,
   onOpenLibrary,
+  onOpenCodeReview,
 }: {
   onOpenPulls: (repoId: string) => void;
   onOpenLibrary?: (repoId: string, branch?: string) => void;
+  onOpenCodeReview?: (repoId: string, branch?: string) => void;
 }) {
   const [reload, setReload] = React.useState(0);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -461,7 +471,7 @@ export function ReposView({
     again();
   }
 
-  if (repo) return <Detail key={repo.id} repo={repo} onBack={() => setSelected(null)} onOpenPulls={onOpenPulls} onOpenLibrary={onOpenLibrary} />;
+  if (repo) return <Detail key={repo.id} repo={repo} onBack={() => setSelected(null)} onOpenPulls={onOpenPulls} onOpenLibrary={onOpenLibrary} onOpenCodeReview={onOpenCodeReview} />;
 
   return (
     <Page>

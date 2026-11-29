@@ -192,6 +192,66 @@ export function AppBrandIcon({ id, className = "size-4" }: { id: string; classNa
           <path d="M9 16V8L15 16V8" className="stroke-current" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
+    case "coderabbit":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-orange-500/15 stroke-orange-500" strokeWidth="1.6" />
+          <path d="M9 5.5L10.5 10.5M15 5.5L13.5 10.5" className="stroke-orange-500" strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="12" cy="14" r="4" className="stroke-orange-500" strokeWidth="1.7" />
+          <circle cx="10.6" cy="13.5" r="0.8" className="fill-orange-500" />
+          <circle cx="13.4" cy="13.5" r="0.8" className="fill-orange-500" />
+        </svg>
+      );
+    case "semgrep":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-emerald-500/15 stroke-emerald-500" strokeWidth="1.6" />
+          <circle cx="9.2" cy="12" r="2.7" className="stroke-emerald-500" strokeWidth="1.6" />
+          <circle cx="14.8" cy="12" r="2.7" className="stroke-teal-400" strokeWidth="1.6" />
+        </svg>
+      );
+    case "snyk":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-violet-500/15 stroke-violet-500" strokeWidth="1.6" />
+          <path d="M12 6.2L17 9.2V14.8L12 17.8L7 14.8V9.2L12 6.2Z" className="stroke-violet-500" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M10.2 12.2L11.6 13.6L14.2 10.6" className="stroke-violet-400" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "sonarcloud":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-amber-500/15 stroke-amber-500" strokeWidth="1.6" />
+          <path d="M7 15.5C8.5 11.5 11.5 9 16 8.5M9.5 16.5C10.8 13.8 13 12 16.5 11.5M12.5 17C13.5 15.5 14.8 14.6 17 14.3" className="stroke-amber-500" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case "codacy":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-sky-500/15 stroke-sky-500" strokeWidth="1.6" />
+          <path d="M15.2 8.8A4.8 4.8 0 1 0 15.2 15.2" className="stroke-sky-500" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
+    case "deepsource":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-indigo-500/15 stroke-indigo-500" strokeWidth="1.6" />
+          <path d="M8 7.5H12.5A4.5 4.5 0 0 1 12.5 16.5H8V7.5Z" className="stroke-indigo-500" strokeWidth="1.7" />
+        </svg>
+      );
+    case "greptile":
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="6" className="fill-lime-500/15 stroke-lime-500" strokeWidth="1.6" />
+          <circle cx="11" cy="11" r="3.5" className="stroke-lime-500" strokeWidth="1.7" />
+          <path d="M13.8 13.8L17 17" className="stroke-lime-500" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "github-copilot-cli":
+      return <GitHubLogo className={className} />;
+    case "reo-ai":
+    case "reo-tier0-suite":
+      return <PlugGlyph className={className} />;
     default:
       return <PlugGlyph className={className} />;
   }

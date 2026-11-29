@@ -6,11 +6,70 @@
 
 ---
 
+## Code Review Studio: Whole-Branch AI Review, CodeRabbit & Provider Auth Hub, 2026-11-29 (Antigravity)
+
+- **What:** Added a dedicated **Code Review** section (`SIDEBAR_NAV` item `"code-review"` + `Code Review Branch` shortcut in `ReposView`) that reads any repo's current branch, working changes (`WORKTREE`), or any selected local/remote branch read-only via Git objects (`safeGit` `ls-tree`, `show`, `diff`) without switching checkout. Supports 3 modes (`whole-branch`, `branch-diff`, `focused-folder`), multi-pass AI codebase review using any plugged-in REO AI API key or subscription CLI (`createBrain` with `QSB_BRAIN`/`opts.model`, full `maskAll` + `auditOutgoing` + `unmask`), offline local suite (`reo-tier0-suite`: Tier-0 + AST + Architecture Boundaries + Dead Code + Dependency CVEs + OWASP SAST), and external providers (`CodeRabbit` CLI + REST API v1, `Semgrep`, `Snyk`, `SonarCloud`, `Codacy`, `DeepSource`, `Greptile`, `GitHub & Copilot CLI`). Added official real sign-in/sign-up flows (CLI OAuth browser logins `coderabbit auth login`, `snyk auth`, `semgrep login`, `gh auth login --web` / `copilot login`, plus strictly server-side allowlisted `OFFICIAL_REVIEW_AUTH_URLS` for sign-in, sign-up, and API key portals), OS DPAPI/Keychain encrypted key storage (`rev-<id>`), `confirmGate` protection before external cloud execution, saved review history (`data/code-reviews/`), read-only branch code viewer, 1-click defect filing, and `PDF`/`Word`/`Excel`/`CSV` export (`kind: "code-review"`).
+- **Files:** `engine/src/repos/safe-git.ts` (`ls-tree` added to `READ_ONLY_COMMANDS`), `engine/src/brain/select.ts` (`opts.model` override), `engine/src/review/providers-hub.ts`, `engine/src/review/branch-review.ts`, `engine/src/server/code-review-routes.ts`, `engine/src/server/server.ts`, `engine/src/reports/export.ts`, `engine/test/code-review.test.ts`, `web/src/views/CodeReviewView.tsx`, `web/src/components/app/connector-icons.tsx`, `web/src/views/ReposView.tsx`, `web/src/App.tsx`.
+- **Checks:**
+  - `npx tsc -p engine --noEmit` -> exit 0.
+  - `npx tsc -p engine/tsconfig.test.json --noEmit` -> exit 0.
+  - `node --experimental-strip-types --test engine/test/code-review.test.ts engine/test/open-external.test.ts engine/test/repos-api.test.ts` -> 10/10 passed.
+  - `npm run web:build` (`tsc -b && vite build`) -> exit 0.
+- **Not verified:** Live WebView2/browser clicks, real CodeRabbit/Snyk/Semgrep/SonarCloud/Codacy/DeepSource/Greptile OAuth & API accounts against live vendor endpoints.
+- **Next:** Reload or restart SPIL REO and open **Code Review** in the sidebar (or click **Code Review Branch** inside **Repositories**) to sign into CodeRabbit / review providers and run a branch review.
+
+---
+
+## Document card only when a file is asked for, 2026-11-29 (Claude Code)
+
+- **What:** Chat answers in Workspace showed PDF and Word buttons on every reply, even for "hi buddy". Now a document card (title, "Document · PDF" / "Word", download button per format, like Claude's file card) appears under an answer only when the message before it asks for a file. Detection is on the user's own text: an export verb (give, make, create, export, download, save, send, write, generate, prepare, convert, turn, put) plus pdf, a Word phrase (docx, word document, in word, as a word file), or a generic document/file/download/export word, which gives both formats. Copy stays on every answer.
+- **Files:** web/src/components/app/export-buttons.tsx (documentFormats, documentTitle, DocumentCard, AnswerDocument; ExportButtons kept for Runs and Defects), web/src/views/WorkspaceView.tsx (import; answer footer)
+- **Commit:** not committed
+- **Checks:** `npm run web:build`: built. Detection rules run in node on 12 sample messages, as expected (see ai-log 23:05 entry). Tests not run.
+- **Not verified:** The card in the running app, its look, and the download.
+- **Next:** Owner tries "give me this as a PDF" and "hi buddy" in the app.
+
+---
+
+## Operating playbook for REO, 2026-11-29 (Claude Code)
+
+- **What:** Added docs/playbook.md: setup, daily routine, common jobs (ask, review, QA plan, Full QA, defects, approvals, checkpoints, QA Lab app connection), Full QA cautions, what REO will not do, checks before handing work on, logs, troubleshooting and who decides what. Linked it from docs/README.md.
+- **Why:** The owner asked for a playbook for REO.
+- **Files:** docs/playbook.md (new), docs/README.md, AI_HANDOFF.md, ai-log/2026/11/2026-11-29-damitha.md
+- **Commit:** not committed
+- **Checks:** Commands in the playbook were checked against `npm run guard -- help`. No code changed; no typecheck, build or tests run.
+- **Not verified:** In-app locations and flows named in the playbook were taken from docs and notes, not clicked in the running app.
+- **Next:** Owner reviews the playbook; fix what is wrong or missing, then commit with the rest of the work.
+
+---
+
+## Real PDF export, 2026-11-29 (Claude, Sonnet agent)
+
+- **What:** PDF is now a real download next to Excel and Word: POST /api/export takes format "pdf" for the QA bug sheet, the defect report (all or one defect) and a chat answer. The engine writes a valid PDF (A4, wrapped text, pagination, "Page X of N", plain headings, each record as aligned label/value lines), masks all text first, saves a copy under .artifacts/exports and the screen shows the path. Markup is never interpreted: text is drawn as text. Buttons: "PDF" on Runs (bug sheet), Defects (list and per-defect sheet) and under chat answers. The old "Printable report" button is now "HTML report" (the branded HTML page that opens in a tab; kept because it is a different layout).
+- **Added:** npm packages pdf-lib 1.17.1 and @pdf-lib/fontkit 1.1.1 (both MIT; pure JS; no native code; no install scripts; installed with npm install --ignore-scripts; their only dependencies are pako, tslib, @pdf-lib/standard-fonts, @pdf-lib/upng). Caution: both are old releases (2021 and 2022), little maintained; they are used only for writing and font subsetting. npm also touched yarn.lock. Font: Noto Sans Regular and Bold (Latin, Greek, Cyrillic; SIL OFL 1.1) in engine/fonts with OFL.txt and README.txt, about 1.2 MB in the repo, copied unchanged from npm package @expo-google-fonts/noto-sans 0.4.2. Each PDF embeds only the glyphs used (a test PDF with Cyrillic and Greek was about 19 KB).
+- **Limits (said plainly):** A character the font has no glyph for is written as "?". Not covered: Sinhala, Tamil, Arabic, Hebrew, Indic scripts, CJK, emoji. Those need shaping or a much bigger font; adding one would be a separate font file plus fallback code in engine/src/util/pdf.ts.
+- **Files:** engine/src/util/pdf.ts (new), engine/src/reports/export.ts (pdf format, now async), engine/src/server/server.ts (await), engine/fonts/*, engine/test/pdf-export.test.ts (new, not run), scripts/stage-desktop.mjs (engine/fonts allowed in the installer, .ttf skipped by the text privacy scan), web/src/components/app/export-buttons.tsx, web/src/views/{Defects,Runs,Workspace}View.tsx, engine/src/{tools,agents}/registry.ts (wording), package.json, package-lock.json, yarn.lock.
+- **Checks:** `npx tsc -p engine --noEmit` exit 0; `npx tsc -p engine/tsconfig.test.json --noEmit` exit 0; `npm run web:build` built. No tests run. By a throwaway script (deleted), makePdf output was read back with unpdf (pdf.js): header %PDF-1.7 and %%EOF trailer present, 6 pages for a long input, text matched for accents, Cyrillic, Greek, backslashes, parentheses and literal <b> tags; export of a chat answer saved a .pdf under .artifacts/exports and read back.
+- **Not verified:** The PDF was not opened in a PDF viewer or printed, so the look (spacing, column alignment) is unseen; the buttons in the running app; Adobe Reader acceptance; the installer staging with the new fonts folder; the bug-sheet and defect PDFs through the real endpoint (same code path as the answer, only the fields block differs). The secret mask did not flag a made-up all-same-letter token; it is the same mask the Word export uses.
+- **Next:** Open one PDF of each kind and look at it; run `npm test`; decide whether Sinhala is needed (then bundle Noto Sans Sinhala and add shaping, or accept "?").
+
+---
+
+## Fixed-height app shell and non-scrolling Workspace empty state, 2026-11-29 (Antigravity)
+
+- **What:** Locked the app shell (`html`, `body`, `#root`, `SidebarProvider`, `SidebarInset`) to `100dvh` with `overflow: clip` so `SidebarInset`'s desktop inset margins (`m-2`) never make the outer document taller than the window and scrollable. Replaced the empty-chat `ScrollArea` in `WorkspaceView` with a fitted flex container (`my-auto` centring, `overscroll-contain`, `overflow-y-auto` fallback only on ultra-short windows) and tightened empty-state spacing (`gap-4 sm:gap-5`, `py-4`, slightly more compact `ReoBot3D` stage `h-36 w-48 sm:h-40 sm:w-56`) so the welcome screen stays fixed without scrolling on standard viewports while active chats still scroll only inside the message list.
+- **Files:** `web/src/index.css`, `web/src/App.tsx`, `web/src/views/WorkspaceView.tsx`
+- **Checks:** `npm run web:build` (`tsc -b && vite build`): exit 0. `git diff --check`: run.
+- **Not verified:** Live desktop/WebView2 visual check after reloading the running app.
+- **Next:** Reload or restart SPIL REO to verify the fixed empty-chat Workspace view.
+
+---
+
 ## Commit and push of chat, schedule, safety and export work, 2026-11-29 (Claude, main session)
 
 - **Checks:** both `tsc` checks exit 0; `npm run web:build` built. **`npm test` not run.** Pattern scan of added lines found only example.com test addresses.
 - **Next:** restart the engine, try the new screens, run `npm test`.
-- **Open:** Full QA's own MCP connection does not send a saved credential; outside coding workers need an owner decision and an ADR; no real PDF export.
+- **Open:** Full QA's own MCP connection does not send a saved credential; outside coding workers need an owner decision and an ADR. (PDF export now exists, see the entry at the top.)
 
 ---
 
@@ -26,9 +85,9 @@
 
 ## Phase D1: Excel, Word and CSV downloads, 2026-11-29 (Claude, Sonnet agent)
 
-- **What:** Added XLSX and DOCX writers using only node:zlib, and POST /api/export for the QA bug sheet (Excel, Word, CSV, on a run's panel), the defect report (Excel, Word, on Defects) and one chat answer (Word, under the answer). All text is masked; cells are text and formula starts are neutralised; a copy is saved under .artifacts/exports and the screen shows the path. No PDF writer: a dependency-free one would garble non-Latin text, so the HTML report stays and its buttons now say it is printable (print to PDF). Registry wording that claimed PDF export was corrected. No PPTX.
+- **What:** Added XLSX and DOCX writers using only node:zlib, and POST /api/export for the QA bug sheet (Excel, Word, CSV, on a run's panel), the defect report (Excel, Word, on Defects) and one chat answer (Word, under the answer). All text is masked; cells are text and formula starts are neutralised; a copy is saved under .artifacts/exports and the screen shows the path. No PDF writer in this phase (a real one was added later the same day, see the top entry); the HTML report stayed. Registry wording that claimed PDF export was corrected. No PPTX.
 - **Files:** engine/src/util/ooxml.ts, engine/src/reports/export.ts, engine/src/server/server.ts, engine/src/{agents,tools}/registry.ts, web/src/components/app/export-buttons.tsx, web/src/views/{Defects,Runs,Workspace}View.tsx, engine/test/export.test.ts
-- **Decided:** No PDF library and no hand-made PDF.
+- **Decided:** No PDF library at this point; superseded by the real PDF export entry.
 - **Checks:** Both tsc checks exit 0. npm run web:build: built. docx() and xlsx() were each called once from node and returned bytes. Tests not run.
 - **Not verified:** The files were not opened in Excel or Word; the buttons were not used in the running app.
 

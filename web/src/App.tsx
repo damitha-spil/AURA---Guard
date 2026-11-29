@@ -23,6 +23,7 @@ import {
   Plus,
   Rocket,
   Search,
+  SearchCheck,
   Settings,
   Keyboard,
   Sun,
@@ -91,6 +92,7 @@ const KnowledgeView = React.lazy(() => import("@/views/KnowledgeView").then((m) 
 const MissionsView = React.lazy(() => import("@/views/MissionsView").then((m) => ({ default: m.MissionsView })));
 const UsageView = React.lazy(() => import("@/views/UsageView").then((m) => ({ default: m.UsageView })));
 const PullsView = React.lazy(() => import("@/views/PullsView").then((m) => ({ default: m.PullsView })));
+const CodeReviewView = React.lazy(() => import("@/views/CodeReviewView").then((m) => ({ default: m.CodeReviewView })));
 const ReposView = React.lazy(() => import("@/views/ReposView").then((m) => ({ default: m.ReposView })));
 const RepoLibraryView = React.lazy(() => import("@/views/RepoLibraryView").then((m) => ({ default: m.RepoLibraryView })));
 const HealthView = React.lazy(() => import("@/views/HealthView").then((m) => ({ default: m.HealthView })));
@@ -111,6 +113,7 @@ const NAV_ITEMS = [
   { id: "missions", label: "Missions", icon: Rocket },
   { id: "usage", label: "Usage", icon: Gauge },
   { id: "pulls", label: "Pull requests", icon: GitPullRequest },
+  { id: "code-review", label: "Code Review", icon: SearchCheck },
   { id: "workitems", label: "Work items", icon: ClipboardList },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "repos", label: "Repositories", icon: FolderGit2 },
@@ -125,7 +128,7 @@ const NAV_ITEMS = [
 type NavId = (typeof NAV_ITEMS)[number]["id"];
 
 /** The only pages in the sidebar. Settings sits at the bottom of it. */
-const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "repos", "repo-library"];
+const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "code-review", "repos", "repo-library"];
 
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
@@ -170,6 +173,7 @@ export function App() {
   // Set when a repository page opens the pull request list; the sidebar clears it again.
   const [pullsSource, setPullsSource] = React.useState("");
   const [repoLibTarget, setRepoLibTarget] = React.useState<{ repoId: string; branch?: string } | null>(null);
+  const [codeReviewTarget, setCodeReviewTarget] = React.useState<{ repoId: string; branch?: string } | null>(null);
   const [headSlot, setHeadSlot] = React.useState<HTMLElement | null>(null);
   const [listSlot, setListSlot] = React.useState<HTMLElement | null>(null);
   const engine = useEngineStatus();
@@ -330,7 +334,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion={appearance.reduceMotion ? "always" : "user"}>
     <TooltipProvider>
-      <SidebarProvider className="has-data-[variant=inset]:bg-muted" style={{ "--sidebar-width": "17rem" } as React.CSSProperties}>
+      <SidebarProvider className="h-dvh min-h-0 overflow-clip has-data-[variant=inset]:bg-muted" style={{ "--sidebar-width": "17rem" } as React.CSSProperties}>
         <Sidebar collapsible="icon" variant="inset">
           <SidebarHeader>
             <SidebarMenu>
@@ -381,7 +385,7 @@ export function App() {
           <SidebarRail />
         </Sidebar>
 
-        <SidebarInset className="h-[calc(100svh-1rem)] min-w-0 overflow-hidden">
+        <SidebarInset className="h-dvh min-w-0 overflow-clip md:peer-data-[variant=inset]:h-[calc(100dvh-1rem)]">
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
             <SidebarTrigger className="-ml-1" />
             <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
@@ -505,6 +509,14 @@ export function App() {
                 )}
                 {view === "usage" && <UsageView />}
                 {view === "pulls" && <PullsView initialSource={pullsSource} />}
+                {view === "code-review" && (
+                  <CodeReviewView
+                    initialRepoId={codeReviewTarget?.repoId}
+                    initialBranch={codeReviewTarget?.branch}
+                    onOpenSettings={(tab) => openSettings((tab || "providers") as SettingsTab)}
+                    onOpenWorkspace={launchWorkspace}
+                  />
+                )}
                 {view === "repos" && (
                   <ReposView
                     onOpenPulls={(repoId) => {
@@ -514,6 +526,10 @@ export function App() {
                     onOpenLibrary={(repoId, branch) => {
                       setRepoLibTarget({ repoId, ...(branch ? { branch } : {}) });
                       setView("repo-library");
+                    }}
+                    onOpenCodeReview={(repoId, branch) => {
+                      setCodeReviewTarget({ repoId, ...(branch ? { branch } : {}) });
+                      setView("code-review");
                     }}
                   />
                 )}

@@ -141,7 +141,7 @@ function RunDetailPanel({ id, onClose, onSaved }: { id: string; onClose?: () => 
               <p className="text-muted-foreground text-sm">{detail.result.summary}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium">Bug sheet</span>
-                <ExportButtons what="the bug sheet" formats={["xlsx", "docx", "csv"]} body={{ kind: "bug-sheet", runId: id }} />
+                <ExportButtons what="the bug sheet" formats={["pdf", "xlsx", "docx", "csv"]} body={{ kind: "bug-sheet", runId: id }} />
               </div>
               {canSave && (
                 <Button variant="outline" size="sm" onClick={saveSteps} disabled={saving}>
