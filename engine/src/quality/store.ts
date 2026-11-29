@@ -136,13 +136,17 @@ function loadSnapshotFile<T extends SnapshotKey>(file: string, name: string, rep
   return { version: FILE_VERSION, repoId, branch, snapshots: f.snapshots as T[] };
 }
 
-/** Adds a snapshot to its branch history, dropping the oldest past the cap. */
-export function appendSnapshot<T extends SnapshotKey>(dataDir: string, snap: T): Promise<void> {
+/**
+ * Adds a snapshot to its branch history, dropping the oldest past the cap. `beforeWrite` runs inside the
+ * serialised update, immediately before the write; when it throws, nothing is written.
+ */
+export function appendSnapshot<T extends SnapshotKey>(dataDir: string, snap: T, beforeWrite?: () => void): Promise<void> {
   if (!isSnapshotId(snap.id)) throw new Error("Snapshot id is not in the expected form.");
   const { file, name } = snapshotFile(dataDir, snap.repoId, snap.branch);
   return serialise(file, () => {
     const cur = loadSnapshotFile<T>(file, name, snap.repoId, snap.branch);
     const next = [snap, ...cur.snapshots.filter((s) => s.id !== snap.id)].slice(0, SNAPSHOTS_PER_BRANCH_MAX);
+    beforeWrite?.();
     writeJsonAtomic(file, { ...cur, snapshots: next });
   });
 }
@@ -236,37 +240,28 @@ export function updateFindings<T>(
 }
 
 /**
- * Sets a person's status on one finding, found by id in this repo. Returns the updated finding,
- * or null when no finding has that id. Refuses "fixed" (setStatus does).
+ * Sets a person's status on one finding of one repo + branch. The same finding has the same id on every
+ * branch, so only the named branch's copy changes. `branch` is the history key. Returns the updated
+ * finding, or null when that branch has no finding with the id. Refuses "fixed" (setStatus does).
  */
 export function updateFindingStatus(
   dataDir: string,
   repoId: string,
+  branch: string,
   findingId: string,
   status: SettableStatus,
   reason: string | null,
   at: string,
 ): Promise<Finding | null> {
-  const dir = dirs(dataDir).findings;
-  if (!existsSync(dir)) return Promise.resolve(null);
-  const prefix = `${safeId(repoId)}--`;
-  for (const name of readdirSync(dir)) {
-    if (!name.startsWith(prefix) || !name.endsWith(".json")) continue;
-    const file = join(dir, name);
-    const raw = readStrict(file, name) as Partial<FindingsFile> | null;
-    if (!raw || !Array.isArray(raw.findings) || typeof raw.branch !== "string") throw new StoreCorruptError(name, "unexpected shape");
-    if (!raw.findings.some((x) => x.id === findingId)) continue;
-    const branch = raw.branch;
-    return serialise(file, () => {
-      const current = loadFindings(dataDir, repoId, branch);
-      const idx = current.findIndex((x) => x.id === findingId);
-      if (idx < 0) return null;
-      const updated = setStatus(current[idx]!, status, reason, at);
-      const next = current.slice();
-      next[idx] = updated;
-      writeJsonAtomic(file, { version: FILE_VERSION, repoId, branch, updatedAt: at, findings: next });
-      return updated;
-    });
-  }
-  return Promise.resolve(null);
+  const { file } = findingsFile(dataDir, repoId, branch);
+  return serialise(file, () => {
+    const current = loadFindings(dataDir, repoId, branch);
+    const idx = current.findIndex((x) => x.id === findingId);
+    if (idx < 0) return null;
+    const updated = setStatus(current[idx]!, status, reason, at);
+    const next = current.slice();
+    next[idx] = updated;
+    writeJsonAtomic(file, { version: FILE_VERSION, repoId, branch, updatedAt: at, findings: next });
+    return updated;
+  });
 }

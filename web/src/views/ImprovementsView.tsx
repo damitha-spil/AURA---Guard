@@ -10,14 +10,15 @@ import {
   History,
   Lock,
   Plus,
+  Radar,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Trash2,
+  TrendingUp,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -888,7 +889,7 @@ export function ImprovementsView() {
           label="Pending Proposals"
           value={pendingProposals}
           hint={`${proposals.length} total proposal(s)`}
-          icon={Sparkles}
+          icon={TrendingUp}
         />
         <KpiTile
           label="Drift Alerts"
@@ -927,7 +928,7 @@ export function ImprovementsView() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => void handleDiagnoseFailures()} disabled={diagnosing}>
-                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    <Radar className="size-3.5" aria-hidden="true" />
                     <span>{diagnosing ? "Diagnosing..." : "Diagnose Repeated Failures"}</span>
                   </Button>
                   <Button
@@ -1121,7 +1122,7 @@ export function ImprovementsView() {
             <section aria-label="Improvement proposals" className="grid gap-3">
               {proposals.length === 0 ? (
                 <EmptyState
-                  icon={Sparkles}
+                  icon={TrendingUp}
                   title="No improvement proposals yet"
                   description="Click Diagnose Repeated Failures to synthesize L1/L2 proposals from failure clusters, or draft a proposal manually."
                 />
@@ -1483,7 +1484,7 @@ export function ImprovementsView() {
                         name="repoId"
                         value={benchRepoId}
                         onChange={(e) => setBenchRepoId(e.target.value)}
-                        placeholder="e.g. shapes-service"
+                        placeholder="e.g. my-service"
                         autoCorrect="off"
                         autoCapitalize="none"
                         spellCheck={false}

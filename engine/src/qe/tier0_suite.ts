@@ -101,12 +101,89 @@ export interface MutationScoreReport {
   survivingRiskSites: { file: string; line: number; operator: string; snippet: string }[];
 }
 
-const BUILTIN_AST_RULES: readonly {
+/**
+ * The part of one source line that is code. Comments and the text of string literals are blanked, and
+ * template literals keep only their ${...} expressions. A line-based rule that sets codeOnly sees this,
+ * so text such as a message or a comment cannot trigger it. Multi-line strings and block comments that
+ * span lines are not followed (an approximation, not a parser).
+ */
+export function codeOnly(line: string): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i]!;
+    const n = line[i + 1];
+    if (c === "/" && n === "/") break;
+    if (c === "/" && n === "*") {
+      const end = line.indexOf("*/", i + 2);
+      if (end < 0) break;
+      out += " ".repeat(end + 2 - i);
+      i = end + 2;
+      continue;
+    }
+    if (c === "'" || c === "\"") {
+      out += c;
+      i++;
+      while (i < line.length && line[i] !== c) {
+        if (line[i] === "\\") {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        out += " ";
+        i++;
+      }
+      if (i < line.length) {
+        out += c;
+        i++;
+      }
+      continue;
+    }
+    if (c === "`") {
+      out += c;
+      i++;
+      while (i < line.length && line[i] !== "`") {
+        if (line[i] === "\\") {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        if (line[i] === "$" && line[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          let depth = 1;
+          while (i < line.length && depth > 0) {
+            const ch = line[i]!;
+            if (ch === "{") depth++;
+            else if (ch === "}") depth--;
+            out += depth > 0 ? ch : "}";
+            i++;
+          }
+          continue;
+        }
+        out += " ";
+        i++;
+      }
+      if (i < line.length) {
+        out += "`";
+        i++;
+      }
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+export const BUILTIN_AST_RULES: readonly {
   id: string;
   severity: AstGrepFinding["severity"];
   exts?: string[];
   re: RegExp;
   message: string;
+  /** Match against codeOnly(line): text in strings and comments cannot trigger the rule. */
+  codeOnly?: boolean;
 }[] = [
   {
     id: "no-eval-or-new-function",
@@ -117,14 +194,19 @@ const BUILTIN_AST_RULES: readonly {
   {
     id: "no-shell-exec-string",
     severity: "critical",
-    re: /\bexec(?:Sync)?\s*\(\s*`[^`]*\$\{|shell\s*:\s*true\b/,
+    // Flags a bare exec/execSync, or one called on child_process or cp, with a template that interpolates,
+    // and shell: true. A method on any other object (a database, a regex) is not a shell.
+    re: /(?:\b(?:child_process|cp)\s*\.\s*|(?<![\w$.]))exec(?:Sync)?\s*\(\s*`[^`]*\$\{|shell\s*:\s*true\b/,
+    codeOnly: true,
     message: "Shell execution with interpolation or shell:true; use execFile/spawn with an argument array.",
   },
   {
     id: "no-dangerously-set-html",
     severity: "high",
     exts: [".tsx", ".jsx", ".ts", ".js"],
-    re: /\bdangerouslySetInnerHTML\b/,
+    // The JSX attribute (={...}) and the object-property form (: ...), not the bare name in text.
+    re: /\bdangerouslySetInnerHTML\s*[=:]/,
+    codeOnly: true,
     message: "dangerouslySetInnerHTML bypasses React XSS escaping; sanitize or render structured nodes.",
   },
   {
@@ -141,6 +223,18 @@ const BUILTIN_AST_RULES: readonly {
     message: "Potential credential identifier passed to console logging; mask or omit sensitive fields.",
   },
 ];
+
+/** The built-in rules that match one line of one file. Rules with codeOnly see only the code part of the line. */
+export function builtinAstRuleHits(rel: string, line: string): { ruleId: string; severity: AstGrepFinding["severity"]; message: string }[] {
+  const ext = rel.slice(rel.lastIndexOf(".")).toLowerCase();
+  const code = codeOnly(line);
+  const hits: { ruleId: string; severity: AstGrepFinding["severity"]; message: string }[] = [];
+  for (const rule of BUILTIN_AST_RULES) {
+    if (rule.exts && !rule.exts.includes(ext)) continue;
+    if (rule.re.test(rule.codeOnly ? code : line)) hits.push({ ruleId: rule.id, severity: rule.severity, message: rule.message });
+  }
+  return hits;
+}
 
 /** 1. ast-grep structural rule scanner with Vault safety patterns. */
 export async function reviewAstGrep(
@@ -202,7 +296,6 @@ export async function reviewAstGrep(
       } catch {
         continue;
       }
-      const ext = rel.slice(rel.lastIndexOf(".")).toLowerCase();
       const lines = raw.split(/\r?\n/);
       for (let i = 0; i < lines.length && findings.length < TIER0_MAX_FINDINGS; i++) {
         const line = lines[i] ?? "";
@@ -216,18 +309,15 @@ export async function reviewAstGrep(
             message: `Matched structural pattern "${customPattern}".`,
           });
         }
-        for (const rule of BUILTIN_AST_RULES) {
-          if (rule.exts && !rule.exts.includes(ext)) continue;
-          if (rule.re.test(line)) {
-            findings.push({
-              ruleId: rule.id,
-              severity: rule.severity,
-              file: rel,
-              line: i + 1,
-              snippet: line.trim().slice(0, 120),
-              message: rule.message,
-            });
-          }
+        for (const hit of builtinAstRuleHits(rel, line)) {
+          findings.push({
+            ruleId: hit.ruleId,
+            severity: hit.severity,
+            file: rel,
+            line: i + 1,
+            snippet: line.trim().slice(0, 120),
+            message: hit.message,
+          });
         }
       }
     }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   Activity,
+  AppWindow,
   BookOpen,
   Gauge,
   GitPullRequest,
@@ -31,6 +32,8 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   Sparkles,
+  TrendingUp,
+  ClipboardCheck,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { Badge } from "@/components/ui/badge";
@@ -92,8 +95,9 @@ const KnowledgeView = React.lazy(() => import("@/views/KnowledgeView").then((m) 
 const MissionsView = React.lazy(() => import("@/views/MissionsView").then((m) => ({ default: m.MissionsView })));
 const UsageView = React.lazy(() => import("@/views/UsageView").then((m) => ({ default: m.UsageView })));
 const PullsView = React.lazy(() => import("@/views/PullsView").then((m) => ({ default: m.PullsView })));
-const CodeReviewView = React.lazy(() => import("@/views/CodeReviewView").then((m) => ({ default: m.CodeReviewView })));
 const ImprovementsView = React.lazy(() => import("@/views/ImprovementsView").then((m) => ({ default: m.ImprovementsView })));
+const LivePagesView = React.lazy(() => import("@/views/LivePagesView").then((m) => ({ default: m.LivePagesView })));
+const CodeQualityView = React.lazy(() => import("@/views/CodeQualityView").then((m) => ({ default: m.CodeQualityView })));
 const ReposView = React.lazy(() => import("@/views/ReposView").then((m) => ({ default: m.ReposView })));
 const RepoLibraryView = React.lazy(() => import("@/views/RepoLibraryView").then((m) => ({ default: m.RepoLibraryView })));
 const HealthView = React.lazy(() => import("@/views/HealthView").then((m) => ({ default: m.HealthView })));
@@ -115,7 +119,9 @@ const NAV_ITEMS = [
   { id: "usage", label: "Usage", icon: Gauge },
   { id: "pulls", label: "Pull requests", icon: GitPullRequest },
   { id: "code-review", label: "Code Review", icon: SearchCheck },
-  { id: "improvements", label: "Improvements", icon: Sparkles },
+  { id: "code-quality", label: "Code Quality", icon: ClipboardCheck },
+  { id: "improvements", label: "Improvements", icon: TrendingUp },
+  { id: "live-pages", label: "Live Pages", icon: AppWindow },
   { id: "workitems", label: "Work items", icon: ClipboardList },
   { id: "schedules", label: "Schedules", icon: CalendarClock },
   { id: "repos", label: "Repositories", icon: FolderGit2 },
@@ -130,7 +136,8 @@ const NAV_ITEMS = [
 type NavId = (typeof NAV_ITEMS)[number]["id"];
 
 /** The only pages in the sidebar. Settings sits at the bottom of it. */
-const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "code-review", "improvements", "repos", "repo-library"];
+/** "code-review" is not listed: it opens Code Quality on its Code Review tab. The id still works. */
+const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "defects", "pulls", "code-quality", "improvements", "live-pages", "repos", "repo-library"];
 
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
@@ -511,15 +518,18 @@ export function App() {
                 )}
                 {view === "usage" && <UsageView />}
                 {view === "pulls" && <PullsView initialSource={pullsSource} />}
-                {view === "code-review" && (
-                  <CodeReviewView
-                    initialRepoId={codeReviewTarget?.repoId}
-                    initialBranch={codeReviewTarget?.branch}
+                {(view === "code-quality" || view === "code-review") && (
+                  <CodeQualityView
+                    onOpenQaLab={() => goTo("qa")}
+                    onOpenDefects={() => goTo("defects")}
                     onOpenSettings={(tab) => openSettings((tab || "providers") as SettingsTab)}
                     onOpenWorkspace={launchWorkspace}
+                    initialTab={view === "code-review" ? "code-review" : undefined}
+                    reviewTarget={view === "code-review" ? codeReviewTarget : null}
                   />
                 )}
                 {view === "improvements" && <ImprovementsView />}
+                {view === "live-pages" && <LivePagesView onOpenWorkspace={launchWorkspace} />}
                 {view === "repos" && (
                   <ReposView
                     onOpenPulls={(repoId) => {

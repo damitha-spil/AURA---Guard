@@ -189,6 +189,17 @@ function verdictBadge(v: ReviewReport["verdict"]) {
   return <Badge variant="outline" className="border-emerald-500/40 text-emerald-600 dark:text-emerald-400">SHIP READY</Badge>;
 }
 
+/** The page frame. Inside Code Quality the parent already draws one, so the view only lays out its own parts. */
+function Frame({ embedded, children }: { embedded: boolean; children: React.ReactNode }) {
+  return embedded ? <div className="grid min-w-0 gap-4">{children}</div> : <Page>{children}</Page>;
+}
+
+/** The title row. Embedded, only the action buttons are kept, so Refresh Providers and AI Subscriptions still work. */
+function ViewHeader({ embedded, title, description, actions }: { embedded: boolean; title: string; description: string; actions?: React.ReactNode }) {
+  if (!embedded) return <PageHeader title={title} description={description} actions={actions} />;
+  return actions ? <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div> : null;
+}
+
 function BranchCombobox({
   label,
   value,
@@ -559,11 +570,14 @@ export function CodeReviewView({
   initialBranch,
   onOpenSettings,
   onOpenWorkspace,
+  embedded = false,
 }: {
   initialRepoId?: string;
   initialBranch?: string;
   onOpenSettings: (tab?: string) => void;
   onOpenWorkspace: (prompt: string, notice?: string) => void;
+  /** Shown as a tab of Code Quality: no page title, and the repository and target branch come from that screen's picker. */
+  embedded?: boolean;
 }) {
   const [repos, setRepos] = React.useState<Repo[]>([]);
   const [repoId, setRepoId] = React.useState<string>(initialRepoId || "");
@@ -795,29 +809,30 @@ export function CodeReviewView({
 
   if (loadingInit) {
     return (
-      <Page>
-        <PageHeader title="Code Review" description="Whole-branch AI, CodeRabbit, and static security code review." />
+      <Frame embedded={embedded}>
+        <ViewHeader embedded={embedded} title="Code Review" description="Whole-branch AI, CodeRabbit, and static security code review." />
         <TableSkeleton rows={5} />
-      </Page>
+      </Frame>
     );
   }
 
   if (repos.length === 0) {
     return (
-      <Page>
-        <PageHeader title="Code Review" description="Whole-branch AI, CodeRabbit, and static security code review." />
+      <Frame embedded={embedded}>
+        <ViewHeader embedded={embedded} title="Code Review" description="Whole-branch AI, CodeRabbit, and static security code review." />
         <EmptyState
           icon={FileCode2}
           title="No git repositories loaded"
           description="Add a repository in Repositories first so REO can inspect any branch read-only."
         />
-      </Page>
+      </Frame>
     );
   }
 
   return (
-    <Page>
-      <PageHeader
+    <Frame embedded={embedded}>
+      <ViewHeader
+        embedded={embedded}
         title="Code Review Studio"
         description="Read whole repository branches or branch diffs using plugged AI APIs, subscriptions, CodeRabbit, and SAST engines — without switching your checkout."
         actions={
@@ -838,30 +853,35 @@ export function CodeReviewView({
       <Card>
         <CardContent className="grid gap-4 p-4">
           <div className="flex flex-wrap items-end gap-3">
-            <div className="grid min-w-44 gap-1">
-              <span className="text-muted-foreground text-xs">Repository</span>
-              <Select value={repoId} onValueChange={setRepoId}>
-                <SelectTrigger className="h-8 w-52 text-xs">
-                  <SelectValue placeholder="Pick repository" />
-                </SelectTrigger>
-                <SelectContent>
-                  {repos.map((r) => (
-                    <SelectItem key={r.id} value={r.id}>
-                      {r.id} ({r.branch || "HEAD"})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {/* Embedded, the repository and target branch come from the Code Quality picker above, so they are not repeated here. */}
+            {!embedded && (
+              <div className="grid min-w-44 gap-1">
+                <span className="text-muted-foreground text-xs">Repository</span>
+                <Select value={repoId} onValueChange={setRepoId}>
+                  <SelectTrigger className="h-8 w-52 text-xs">
+                    <SelectValue placeholder="Pick repository" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {repos.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.id} ({r.branch || "HEAD"})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
-            <BranchCombobox
-              label="Target branch"
-              value={branch}
-              currentBranch={currentBranch}
-              branches={branches}
-              withWorktree
-              onPick={setBranch}
-            />
+            {!embedded && (
+              <BranchCombobox
+                label="Target branch"
+                value={branch}
+                currentBranch={currentBranch}
+                branches={branches}
+                withWorktree
+                onPick={setBranch}
+              />
+            )}
 
             <div className="grid gap-1">
               <span className="text-muted-foreground text-xs">Review scope</span>
@@ -1417,6 +1437,6 @@ export function CodeReviewView({
           )}
         </TabsContent>
       </Tabs>
-    </Page>
+    </Frame>
   );
 }

@@ -181,6 +181,8 @@ import type { RepoRouteDeps } from "../repos/routes.ts";
 import { handleCodeReviewRoute } from "./code-review-routes.ts";
 import { handleCodeQualityRoute } from "./code-quality-routes.ts";
 import { handleRsiRoute } from "./rsi-routes.ts";
+import { handleLivePagesRoute } from "./live-pages-routes.ts";
+import { renderLivePageDocument } from "../live-pages/store.ts";
 import type { ReviewProviderDeps } from "../review/providers-hub.ts";
 import { loadPrices } from "../usage/prices.ts";
 import { readUsage } from "../usage/record.ts";
@@ -430,6 +432,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       return;
     }
     if (await handleRsiRoute({ req, res, path, method, cfg })) return;
+    if (await handleLivePagesRoute({ req, res, path, method, cfg })) return;
     // Cheap liveness answer for the app's connection check: no index, files or model.
     if (path === "/api/ping" && method === "GET") return json(res, 200, { ok: true });
     if (path === "/api/health/tools" && method === "GET") {
@@ -2611,6 +2614,18 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         }
 
         if (url.pathname.startsWith("/api/")) return await api(req, res, url.pathname, method);
+
+        const liveMatch = /^\/live\/([a-zA-Z0-9._-]+)$/.exec(url.pathname);
+        if (liveMatch && method === "GET") {
+          const displayId = url.searchParams.get("display") || undefined;
+          const html = renderLivePageDocument(cfg.dataDir, liveMatch[1]!, { mode: "standalone", ...(displayId ? { displayId } : {}) });
+          if (!html) return fail(404, "Live page not found.");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "default-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+          });
+          return void res.end(html);
+        }
 
         if (url.pathname === "/" && (method === "GET" || method === "HEAD") && !existsSync(join(uiDir, "index.html"))) {
           res.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Retry-After": "3" });

@@ -83,21 +83,42 @@ test("2: adding a worse function to a file never marks unchanged functions fixed
 });
 
 // 3. Identity: deleting one function must not duplicate or touch its neighbour's finding.
-test("3: deleting beta marks only beta fixed; alpha keeps one finding and its own status", async () => {
+test("3a: deleting a function marked false_positive never transfers that status to its neighbour", async () => {
   const repo = makeRepo({ "src/pair.ts": fn("alpha", 20) + "\n" + fn("beta", 20) });
   const cfg = cfgFor(repo);
   try {
     const first = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
     const beta = first.findings.find((f) => f.title.includes("beta"));
     assert.ok(beta);
-    await updateFindingStatus(cfg.dataDir, "sample", beta.id, "false_positive", "Not a real case", "2026-11-30T09:00:00.000Z");
+    await updateFindingStatus(cfg.dataDir, "sample", "main", beta.id, "false_positive", "Not a real case", "2026-11-30T09:00:00.000Z");
     put(repo, "src/pair.ts", fn("alpha", 20));
     commitAll(repo, "delete beta for real");
     const second = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
     const alphas = second.findings.filter((f) => f.title.includes("alpha"));
-    assert.equal(alphas.length, 1, "alpha is not stored twice");
-    assert.equal(alphas[0]?.status, "new", "alpha is not touched by beta's false positive");
+    assert.equal(alphas.length, 1, "exactly one alpha finding");
+    assert.equal(alphas[0]?.status, "new", "alpha is new");
+    assert.equal(alphas[0]?.statusReason, null, "beta's reason did not transfer to alpha");
+    assert.equal(alphas[0]?.id, first.findings.find((f) => f.title.includes("alpha"))?.id, "alpha keeps its identity");
+    // The false_positive record of beta may stay: findings.ts keeps human statuses on absent findings by design.
+    assert.equal(second.findings.find((f) => f.id === beta.id)?.status, "false_positive");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(cfg.root, { recursive: true, force: true });
+  }
+});
+
+test("3b: an unmarked function that is deleted becomes fixed; its neighbour stays one finding", async () => {
+  const repo = makeRepo({ "src/pair.ts": fn("alpha", 20) + "\n" + fn("beta", 20) });
+  const cfg = cfgFor(repo);
+  try {
+    const first = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
+    const beta = first.findings.find((f) => f.title.includes("beta"));
+    assert.ok(beta);
+    put(repo, "src/pair.ts", fn("alpha", 20));
+    commitAll(repo, "delete beta");
+    const second = await buildSnapshot(cfg, "sample", "main", { adapters: ["measure-code"] });
     assert.equal(second.findings.find((f) => f.id === beta.id)?.status, "fixed");
+    assert.equal(second.findings.filter((f) => f.title.includes("alpha")).length, 1);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
