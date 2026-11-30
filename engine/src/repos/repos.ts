@@ -210,7 +210,11 @@ function untrackedChunk(root: string, rel: string): { chunk: string; note: strin
 }
 
 /** The patch text between a commit and another commit or the working tree. */
-export async function rawDiff(path: string, base: string, head: string, ignoreWhitespace = false, sinceFork = false): Promise<RawDiff & { notes: Map<string, string> }> {
+/** Context lines around a change when one whole file is asked for: enough to show every line of it. */
+const WHOLE_FILE_CONTEXT = 1_000_000;
+
+/** `only` limits git to one file; `whole` then shows that file in full with its changes marked. */
+export async function rawDiff(path: string, base: string, head: string, ignoreWhitespace = false, sinceFork = false, only?: string, whole = false): Promise<RawDiff & { notes: Map<string, string> }> {
   const { branches } = await listBranches(path);
   const baseSha = await resolveRef(path, base, branches);
   const headSha = head === WORKTREE ? null : await resolveRef(path, head, branches);
@@ -218,11 +222,11 @@ export async function rawDiff(path: string, base: string, head: string, ignoreWh
   // out the fork point itself, so the merge-base command is not needed.
   const range = sinceFork && headSha ? [`${baseSha}...${headSha}`] : [baseSha, ...(headSha ? [headSha] : [])];
   let text = await safeGit(path, [
-    "diff", "-M", "-U3", "--src-prefix=a/", "--dst-prefix=b/", ...(ignoreWhitespace ? ["-w"] : []), ...range, "--",
+    "diff", "-M", only && whole ? `-U${WHOLE_FILE_CONTEXT}` : "-U3", "--src-prefix=a/", "--dst-prefix=b/", ...(ignoreWhitespace ? ["-w"] : []), ...range, "--", ...(only ? [only] : []),
   ]);
   const notes = new Map<string, string>();
   if (!headSha) {
-    const untracked = (await safeGit(path, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
+    const untracked = (await safeGit(path, ["ls-files", "--others", "--exclude-standard", "-z", ...(only ? ["--", only] : [])])).split("\0").filter(Boolean);
     for (const rel of untracked.slice(0, MAX_DIFF_FILES)) {
       const u = untrackedChunk(path, rel);
       if (u.note) notes.set(rel, u.note);
@@ -285,10 +289,11 @@ export function withheldReason(path: string, oldPath: string, patch: string): st
   return detectSecrets(patch).length ? "the change looks like it contains a secret" : null;
 }
 
-export async function diffView(path: string, base: string, head: string, ignoreWhitespace = false, sinceFork = false) {
+/** `only`: one file, so a file left out of a big diff can be opened by itself. */
+export async function diffView(path: string, base: string, head: string, ignoreWhitespace = false, sinceFork = false, only?: string, whole = false) {
   let raw;
   try {
-    raw = await rawDiff(path, base, head, ignoreWhitespace, sinceFork);
+    raw = await rawDiff(path, base, head, ignoreWhitespace, sinceFork, only, whole);
   } catch (e) {
     if (e instanceof GitError && e.tooLarge) throw new HttpError(413, "That diff is too large to show. Compare closer commits.");
     throw e;
@@ -298,6 +303,7 @@ export async function diffView(path: string, base: string, head: string, ignoreW
   let total = 0;
   for (const chunk of splitDiff(raw.text)) {
     const c = readChunk(chunk);
+    if (only !== undefined && c.path !== only) continue;
     // With whitespace ignored, a file whose only changes were whitespace is not a changed file.
     if (ignoreWhitespace && c.status === "modified" && !c.hunks && !c.binary && !c.modeChange) continue;
     if (files.length >= MAX_DIFF_FILES) { truncated = true; break; }

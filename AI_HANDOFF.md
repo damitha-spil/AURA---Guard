@@ -6,6 +6,11 @@
 
 ---
 
+## Whole file and left-out files in the diff viewer, 2026-11-30 (Claude Code)
+
+- Files marked "left out: the diff is too large" load their own changes when opened, and each file has a **Whole file** button (every line, changes marked). `engine/src/repos/repos.ts` (`rawDiff`/`diffView` take `only` and `whole`), `routes.ts` (`file`, `whole` query), `web/src/components/app/diff-view.tsx`, `web/src/views/ReposView.tsx`. Not committed until now.
+- Checks: engine tsc clean, web build passed, repos tests 10/10; on a real file whole = 195 lines, changes only = 138. Not verified in the running app; the engine must be restarted.
+
 ## Diff viewer looks like GitHub, 2026-11-30 (Claude Code)
 
 - `web/src/index.css`, `web/src/components/app/diff-view.tsx`, `web/src/lib/diff.ts`: stronger red and green rows with a coloured left bar, tinted line-number gutters, and the changed words picked out inside paired removed/added lines (`markWords`; pairs sharing under 30% stay whole). Works in stacked and side-by-side. Colours still follow the red/green or orange/blue setting. Not committed.
