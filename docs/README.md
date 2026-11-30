@@ -2,6 +2,13 @@
 
 Central directory of architecture, design, planning, and technical reference documents for **SPIL REO** (*A Multi-Agent Quality Engineering & Software Assurance Platform.*).
 
+## Start Here: Research & Architecture Report
+
+| Document | What you will find |
+|---|---|
+| [research/SPIL-REO-research-architecture.md](research/SPIL-REO-research-architecture.md) | The full report: at-a-glance summary, architecture, memory, search, routing and masking, agents, learning and RSI, interfaces, automation, 12 findings with evidence, plans, the human-in-the-loop knowledge plan, glossary and sources |
+| [research/README.md](research/README.md) | How the research folder is organised and how to keep the report current |
+
 ## Top-Level Documents
 
 | Document | Purpose |

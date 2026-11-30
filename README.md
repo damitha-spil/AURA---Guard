@@ -188,6 +188,37 @@ flowchart TD
 
 ---
 
+## 🔬 Research & Architecture Report
+
+A complete report on how SPIL REO is designed, what is built, what is measured, what is still unproven, and how people stay in the loop while the system learns from their QA decisions.
+
+**[📄 Read the full report →](docs/research/SPIL-REO-research-architecture.md)**
+
+| | |
+|---|---|
+| 🧩 **Agents** | 12 built-in specialists, plus REO-created custom agents, tools and skills |
+| 🛠 **Tools** | 82 permission-tiered tools · 49 MCP tools (dev/qa) · 2 MCP tools (support) |
+| 🧠 **Memory** | Git-versioned Obsidian vault (truth) · 3-layer QA memory · disposable SQLite index |
+| 🔐 **Safety** | Read-only and advisory · secrets block every model call · no ERP writes |
+| 📊 **Measured** | Masking test set 100% (238 synthetic cases) · reviewer defect-finding not yet proven |
+| 🚦 **Maturity** | About 75% built, much less proven |
+| ⚠️ **Open findings** | F1: lessons can become prompt memory without approval · F2: test counts disagree |
+
+**Jump to a section**
+
+| Topic | Section |
+|---|---|
+| Architecture and data flow | [3. Architecture](docs/research/SPIL-REO-research-architecture.md#3-architecture) |
+| Memory model | [4. Memory model](docs/research/SPIL-REO-research-architecture.md#4-memory-model) |
+| Masking and model routing | [7. Model routing, masking and resource guard](docs/research/SPIL-REO-research-architecture.md#7-model-routing-masking-and-resource-guard) |
+| Learning and the human loop | [9. Learning, self-improvement and the human loop](docs/research/SPIL-REO-research-architecture.md#9-learning-self-improvement-and-the-human-loop) |
+| What is automated | [11. What is automated and what is not](docs/research/SPIL-REO-research-architecture.md#11-what-is-automated-and-what-is-not) |
+| Findings and evidence | [12. Findings](docs/research/SPIL-REO-research-architecture.md#12-findings-verified-in-code-or-measured-with-sources) |
+| Plans and improvements | [13. Plans](docs/research/SPIL-REO-research-architecture.md#13-plans) |
+| Knowledge base from human QA work | [14. Training a knowledge base](docs/research/SPIL-REO-research-architecture.md#14-plan-for-training-a-knowledge-base-from-human-qa-work-with-humans-only-in-the-loop) |
+
+---
+
 ## 🛠 Tech Stack
 
 | Layer | Technology | Role |
@@ -275,6 +306,7 @@ An opt-in VS Code extension records masked developer activity locally and drafts
 
 | Document | Description |
 |---|---|
+| [docs/research/SPIL-REO-research-architecture.md](docs/research/SPIL-REO-research-architecture.md) | **Research & architecture report**: design, plans, findings, human-in-the-loop learning plan |
 | [docs/README.md](docs/README.md) | Central index of all repository docs, ADRs, and technical guides |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System layers, memory model, masking gate, multi-provider brain, QA Harness |
 | [SPIL_REO_BLUEPRINT.md](SPIL_REO_BLUEPRINT.md) | Multi-agent REO orchestrator, defect store, and platform blueprint |

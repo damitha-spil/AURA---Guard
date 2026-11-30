@@ -6,6 +6,24 @@
 
 ---
 
+## Docs updated to show the research report, 2026-11-30 (Claude Haiku 5.5, main session)
+
+- **What:** Added a Research and Architecture section to README.md (at-a-glance table, jump-to-section table, link to the report); a report row in the README docs table; a Start Here section in docs/README.md; a pointer at the top of ARCHITECTURE.md and STATUS.md; a short docs/research/README.md index; an at-a-glance box and a numbered contents list at the top of docs/research/SPIL-REO-research-architecture.md. Documentation only; no code changed.
+- **Checks:** every new link target checked to exist; anchors match the report headings. No private paths or secrets found in the report (grep). Not rendered in a browser.
+- **Commit:** not committed.
+- **Open:** F1 and F2 are still open and are stated in the README.
+
+## Research architecture document for SPIL REO, 2026-11-30 (Claude Haiku 5.5, main session)
+
+- **What:** The owner asked for a full research document: architecture, design, plans, findings, features, sections, tools and technologies, how each part works, the finished look, what is automated, areas covered, improvements, and a later plan to build a knowledge database from human QA work so that people stay only in the loop. The owner first pointed at shapes-service by mistake, then said SPIL REO. shapes-service was not changed.
+- **Read so far:** AGENTS.md, AI_HANDOFF.md (headings), ARCHITECTURE.md, README.md, STATUS.md (first 150 lines), docs/adr, the engine folder tree, roles/, evals/, vault/, ai-log/2026/11.
+- **Commit:** not committed. Working tree was clean at the start of this session.
+- **Done:** wrote `docs/research/SPIL-REO-research-architecture.md` (architecture, memory, search, routing, learning and RSI, interfaces, automation, findings F1-F12, plans, human-in-the-loop knowledge plan, glossary, sources). Documentation only; no code changed.
+- **Findings recorded, not fixed:** F1 lessons from chat "note" and thumbs-up become `verified` memory and enter prompts without owner approval (`engine/src/learning/self-learning.ts`, `engine/src/agents/runner.ts` around lines 500-501). F2 test counts conflict (STATUS 341 vs handoff 342); one observed `npm test` run showed at least two failing tests (`quality-hardening.test.ts` test 10, `chat-route.test.ts`); that run was interrupted, so there is no full count. F3 `evals/quiz/questions.json`, which `quiz/questions.ts` expects, is missing from the repo.
+- **Checks:** none run for the doc; the owner said testing was not needed. The interrupted `npm test` may still be running in the background.
+- **Commit:** not committed.
+- **Next:** owner decides on F1 (approval gate for lessons) and on a full saved test run (F2). Full text is in the file above.
+
 ## Whole file and left-out files in the diff viewer, 2026-11-30 (Claude Code)
 
 - Files marked "left out: the diff is too large" load their own changes when opened, and each file has a **Whole file** button (every line, changes marked). `engine/src/repos/repos.ts` (`rawDiff`/`diffView` take `only` and `whole`), `routes.ts` (`file`, `whole` query), `web/src/components/app/diff-view.tsx`, `web/src/views/ReposView.tsx`. Not committed until now.

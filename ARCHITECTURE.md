@@ -2,6 +2,8 @@
 
 Status: updated 2026-11-28. Open decisions are marked **OPEN**. See [docs/README.md](docs/README.md) for the full documentation index.
 
+> **Full research report:** [docs/research/SPIL-REO-research-architecture.md](docs/research/SPIL-REO-research-architecture.md) combines this architecture with the measured status, findings and the human-in-the-loop plan (snapshot 2026-11-30).
+
 ## 1. Purpose
 
 1. Learn Aura: its code, rules, decisions, history and the reasons behind them.

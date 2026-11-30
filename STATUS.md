@@ -5,6 +5,8 @@ so it has the full picture. It holds no secrets, server addresses or personal
 details. Detailed docs in the repo: [docs/README.md](docs/README.md), ARCHITECTURE.md, IMPLEMENTATION_PLAN.md,
 SPIL_REO_BLUEPRINT.md, THINKING.md, AI_HANDOFF.md, CHANGES.md, docs/adr/001-foundations.md.
 
+> **Full research report (2026-11-30):** [docs/research/SPIL-REO-research-architecture.md](docs/research/SPIL-REO-research-architecture.md). It restates this status with evidence, lists open findings F1 to F12, and gives the plan for learning from human QA work.
+
 ---
 
 ## 1. What this is
