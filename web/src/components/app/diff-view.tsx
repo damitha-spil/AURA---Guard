@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { apiGet } from "@/lib/api";
 import { isTestFile, useViewedMarks, viewedMark } from "@/lib/diff-review";
 import { DiffFileTree } from "@/components/app/diff-tree";
 import { Badge } from "@/components/ui/badge";
@@ -115,7 +116,26 @@ async function copyPath(path: string) {
   }
 }
 
-function FileCard({ file, open, onToggle, split, viewed, onViewed }: { file: DiffFile; open: boolean; onToggle: () => void; split: boolean; viewed: boolean; onViewed: ((v: boolean) => void) | null }) {
+/** A file left out only because the whole diff was big is loaded by itself when opened. */
+const LEFT_OUT = "left out: the diff is too large";
+
+function useOwnPatch(file: DiffFile, open: boolean, fileUrl: ((path: string) => string) | undefined, whole: boolean) {
+  const [state, setState] = React.useState<{ patch?: string; error?: string; loading?: boolean; whole?: boolean }>({});
+  const needed = open && !!fileUrl && (whole || file.withheld === LEFT_OUT);
+  React.useEffect(() => {
+    if (!needed || state.loading || (state.whole === whole && (state.patch || state.error))) return;
+    setState({ loading: true, whole });
+    void apiGet<RepoDiff>(`${fileUrl!(file.path)}${whole ? "&whole=1" : ""}`).then((r) => {
+      const one = r.ok ? r.data.files?.find((f) => f.path === file.path) : undefined;
+      setState(one?.patch ? { patch: one.patch, whole } : { error: one?.withheld ? String(one.withheld) : r.error || "Could not load this file's changes.", whole });
+    });
+  }, [needed, whole, file.path, fileUrl, state.patch, state.error, state.loading, state.whole]);
+  return needed ? state : null;
+}
+
+function FileCard({ file, open, onToggle, split, viewed, onViewed, fileUrl }: { file: DiffFile; open: boolean; onToggle: () => void; split: boolean; viewed: boolean; onViewed: ((v: boolean) => void) | null; fileUrl?: (path: string) => string }) {
+  const [whole, setWhole] = React.useState(false);
+  const own = useOwnPatch(file, open, fileUrl, whole);
   return (
     <div id={fileAnchor(file.path)} className="min-w-0 overflow-hidden rounded-2xl border">
       <div className="bg-muted/60 flex items-center gap-1 pr-2">
@@ -130,6 +150,12 @@ function FileCard({ file, open, onToggle, split, viewed, onViewed }: { file: Dif
           <Badge variant="outline">{file.status}</Badge>
           <Counts additions={file.additions} deletions={file.deletions} />
         </button>
+        {fileUrl && !file.withheld?.toString().includes("secret") && file.status !== "deleted" && (
+          <Button variant={whole ? "secondary" : "ghost"} size="sm" className="h-7 shrink-0 text-xs" aria-pressed={whole} title="Show every line of the file, with the changes marked"
+            onClick={() => { setWhole((w) => !w); if (!open) onToggle(); }}>
+            {whole ? "Changes only" : "Whole file"}
+          </Button>
+        )}
         <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={`Copy the path ${file.path}`} title="Copy path" onClick={() => copyPath(file.path)}>
           <Copy />
         </Button>
@@ -141,7 +167,9 @@ function FileCard({ file, open, onToggle, split, viewed, onViewed }: { file: Dif
         )}
       </div>
       {open &&
-        (file.withheld ? (
+        (own ? (
+          own.patch ? <Patch patch={own.patch} split={split} /> : <p className="text-muted-foreground p-3 text-xs">{own.error ?? "Loading this file's changes..."}</p>
+        ) : file.withheld ? (
           <p className="text-muted-foreground p-3 text-xs">
             {typeof file.withheld === "string" ? file.withheld : "The content of this file is withheld."}
           </p>
@@ -154,7 +182,8 @@ function FileCard({ file, open, onToggle, split, viewed, onViewed }: { file: Dif
   );
 }
 
-export function DiffView({ diff, focus }: { diff: RepoDiff; focus: { path: string; n: number } | null }) {
+/** `fileUrl` gives the address of one file's diff, used for files left out of a big diff. */
+export function DiffView({ diff, focus, fileUrl }: { diff: RepoDiff; focus: { path: string; n: number } | null; fileUrl?: (path: string) => string }) {
   const prefs = useDiffPrefs();
   const box = React.useRef<HTMLDivElement>(null);
   const [wide, setWide] = React.useState(true);
@@ -313,6 +342,7 @@ export function DiffView({ diff, focus }: { diff: RepoDiff; focus: { path: strin
             onToggle={() => setOverrides((o) => ({ ...o, [f.path]: !isOpen(f) }))}
             split={prefs.layout === "split" && wide}
             viewed={isViewed(f)}
+            {...(fileUrl ? { fileUrl } : {})}
             onViewed={
               mark === null
                 ? null

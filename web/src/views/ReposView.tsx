@@ -429,7 +429,7 @@ function Detail({
           />
           {diff.loading && <TableSkeleton rows={4} />}
           {diff.error && <EmptyState title="Could not load the diff" description={diff.error} action={retryButton(() => setReload((n) => n + 1))} />}
-          {diff.data && <DiffView diff={diff.data} focus={focus} />}
+          {diff.data && <DiffView diff={diff.data} focus={focus} fileUrl={(file) => api(repo.id, `/diff?${new URLSearchParams({ base, head, file, ...(hideWhitespace ? { ignoreWhitespace: "1" } : {}) })}`)} />}
         </TabsContent>
         <TabsContent value="commits">
           <p className="text-muted-foreground mb-2 text-xs break-all">Latest commits on {commitRef}</p>

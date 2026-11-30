@@ -164,7 +164,7 @@ export function createRepoRoutes(deps: RepoRouteDeps = {}) {
     }
     if (action === "diff" && method === "GET") {
       const repo = openRepo(cfg, id);
-      return done(200, await diffView(repo.path, url.searchParams.get("base") ?? "", url.searchParams.get("head") ?? "", url.searchParams.get("ignoreWhitespace") === "1"));
+      return done(200, await diffView(repo.path, url.searchParams.get("base") ?? "", url.searchParams.get("head") ?? "", url.searchParams.get("ignoreWhitespace") === "1", false, url.searchParams.get("file") ?? undefined, url.searchParams.get("whole") === "1"));
     }
     if (action === "open" && method === "POST") {
       const body = await readJson(req);
