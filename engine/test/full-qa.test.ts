@@ -99,6 +99,11 @@ test("the short command with no verb is a request too", () => {
   assert.equal(detectFullQa("full QA on aura")?.app, "aura");
 });
 
+test("naming a whole app asks for the full run", () => {
+  for (const text of ["QA the Aura app", "please test the aura app"]) assert.equal(detectFullQa(text)?.app, "aura", text);
+  for (const text of ["test this app", "QA the app", "don't QA the Aura app", "how do I test the aura app", "test the login screen in the aura app"]) assert.equal(detectFullQa(text), null, text);
+});
+
 test("risk words order and flag, they do not block", () => {
   const list = loadForbidden(makeCfg().root);
   const risk = (e: Partial<SnapEl>): string => classifyRisk({ tag: "button", ...e }, list).risk;

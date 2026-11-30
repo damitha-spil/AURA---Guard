@@ -18,6 +18,8 @@ const CHANGE_SCOPED = /\bpr\s*#?\d+|\bpull request\b|\bbranch\b|\bcommit\b|\bdif
 const IMPERATIVE = /^(?:(?:hey|hi|ok|okay|so|and|now|then)[ ,]+)?(?:(?:please|pls|can you|could you|would you|will you|kindly|go ahead and|let'?s|i want you to|i need you to|i'd like you to|just)[ ,]+)*(?:do|run|perform|start|launch|execute|kick off|give me|test|qa|check)\b/;
 /** The short command with no verb: "full QA on Aura". Nothing may follow the app name. */
 const BARE_COMMAND = /^(?:full|complete|end[- ]to[- ]end) (?:qa|test|testing)(?: test| run| pass)? (?:on|for|of) (?:the )?[a-z0-9][\w.-]*(?: app| application)?(?: please)?[.!]*$/;
+/** "QA the Aura app": naming a whole app asks for the full run, with no scope word needed. */
+const WHOLE_APP = /\b(?:qa|test)\s+(?:the\s+|my\s+|our\s+)?([a-z0-9][\w.-]*)\s+(?:app|application)(?:\s+please)?\s*[.!?]*$/;
 const SCOPE = /\b(?:full|whole|complete|entire|end[- ]to[- ]end|e2e|selenium|playwright|everything)\b/;
 const TEST_WORD = /\b(?:qa|q\.a\.|tests?|testing|selenium|playwright|audit)\b/;
 const GENERIC = new Set(["it", "this", "that", "them", "everything", "all", "app", "the", "my", "our", "a", "an", "these", "those", "here", "there", "me", "us", "you", "full", "whole", "complete", "entire", "and", "qa", "test", "tests", "testing"]);
@@ -34,7 +36,11 @@ export function detectFullQa(message: string): FullQaIntent | null {
   const m = norm(message ?? "");
   if (!m || m.length > 300 || m.startsWith("/")) return null;
   if (NEGATION.test(m) || QUESTION_START.test(m) || HOW_ANYWHERE.test(m) || CHANGE_SCOPED.test(m)) return null;
-  if (!(IMPERATIVE.test(m) || BARE_COMMAND.test(m)) || !SCOPE.test(m) || !TEST_WORD.test(m)) return null;
+  if (!(IMPERATIVE.test(m) || BARE_COMMAND.test(m))) return null;
+  const whole = WHOLE_APP.exec(m);
+  const named = whole ? cleanApp(whole[1]!) : null;
+  if (named) return { app: named };
+  if (!SCOPE.test(m) || !TEST_WORD.test(m)) return null;
   // "... on/for/of/against Aura" (first such preposition after the scope word)
   const scopeAt = m.search(SCOPE);
   const afterScope = m.slice(scopeAt);

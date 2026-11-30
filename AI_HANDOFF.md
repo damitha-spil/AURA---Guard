@@ -6,6 +6,14 @@
 
 ---
 
+## "QA the Aura app" now starts Full QA, 2026-11-30 (Claude Code)
+
+- **Cause:** `detectFullQa` needed a word such as "full", so the message went to the quick agent run (0s).
+- **Changed:** `engine/src/chat/full-qa-intent.ts` also accepts "QA/test the <name> app"; one new test. Aura got the visible pointer and Console/Network panel. Not committed.
+- **Note:** Full QA clicks every control, including risky ones (ADR 002).
+- **Checks:** `full-qa.test.ts` 15/15; engine tsc clean; `web:build` passed; `git diff --check` clean.
+- **Not verified:** a real run in the app.
+
 ## QA tools setup fixed, 2026-11-30 (Claude Code)
 
 - **Bugs:** `qa-setup.ps1 -Only a,b` arrived as one string under `-File`, so with two or more tools nothing ran and it exited 0. `uv` was skipped when only a uv tool was picked. The dialog reset after the re-check, and "Done" was not verified.
