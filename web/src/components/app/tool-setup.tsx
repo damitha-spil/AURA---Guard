@@ -58,27 +58,38 @@ export function ToolSetupDialog({ open, onOpenChange, tools, onFinished }: { ope
   const [finished, setFinished] = React.useState(false);
   const [restart, setRestart] = React.useState(false);
   const [message, setMessage] = React.useState("");
+  const [notInstalled, setNotInstalled] = React.useState<string[]>([]);
   const ctrl = React.useRef<AbortController | null>(null);
+  const wasOpen = React.useRef(false);
 
   React.useEffect(() => {
-    if (open && !running) { setPicked(new Set(installable.map((t) => t.tool))); setSteps({}); setFinished(false); setMessage(""); setRestart(false); }
-  }, [open, installable, running]);
+    // Reset only when the window opens. The re-check after an install must not wipe the result.
+    if (open && !wasOpen.current) { setPicked(new Set(installable.map((t) => t.tool))); setSteps({}); setFinished(false); setMessage(""); setRestart(false); setNotInstalled([]); }
+    wasOpen.current = open;
+  }, [open, installable]);
 
   const start = async (only?: string[]) => {
     const names = only ?? [...picked];
     if (!names.length) return;
-    setRunning(true); setFinished(false); setMessage("");
+    setRunning(true); setFinished(false); setMessage(""); setNotInstalled([]);
     ctrl.current = new AbortController();
     await streamNdjson("/api/health/setup", { tools: names }, (ev) => {
       if (ev.type === "step") setSteps((s) => ({ ...s, [String(ev.tool)]: { state: String(ev.state), note: String(ev.note ?? "") } }));
-      else if (ev.type === "done") { setRestart(ev.restartNeeded === true); setFinished(true); }
+      else if (ev.type === "done") {
+        // Success comes from the engine's fresh check, not from the script finishing.
+        const rows = (ev.report as ToolsReport | undefined)?.tools ?? [];
+        setNotInstalled(names.filter((n) => rows.find((r) => r.tool === n)?.state !== "installed"));
+        setRestart(ev.restartNeeded === true); setFinished(true);
+      }
       else if (ev.type === "error") setMessage(String(ev.message ?? "The setup stopped."));
     }, ctrl.current.signal).catch(() => setMessage("The setup was stopped."));
     setRunning(false);
     onFinished();
   };
 
-  const failed = Object.entries(steps).filter(([, s]) => s.state === "failed").map(([t]) => t);
+  const failed = notInstalled;
+  const shown = tools.filter((t) => t.installable || t.state !== "installed");
+  const allGood = tools.length > 0 && tools.every((t) => t.state === "installed");
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!running) onOpenChange(o); }}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
@@ -89,39 +100,44 @@ export function ToolSetupDialog({ open, onOpenChange, tools, onFinished }: { ope
           </DialogDescription>
         </DialogHeader>
         <ul className="flex flex-col gap-3">
-          {tools.filter((t) => t.state !== "installed").map((t) => {
-            const step = steps[t.tool];
-            const can = t.installable;
+          {shown.map((t) => {
+            const done = t.state === "installed";
+            // A finished step that the fresh check does not confirm is not shown as a success.
+            const step = done || notInstalled.includes(t.tool) ? undefined : steps[t.tool];
+            const can = t.installable && !done;
             return (
               <li key={t.tool} className="flex items-start gap-3">
-                <Checkbox id={`setup-${t.tool}`} disabled={!can || running} checked={can && picked.has(t.tool)} onCheckedChange={(c) => setPicked((p) => { const n = new Set(p); if (c) n.add(t.tool); else n.delete(t.tool); return n; })} className="mt-0.5" />
+                <Checkbox id={`setup-${t.tool}`} disabled={!can || running} checked={done || (can && picked.has(t.tool))} onCheckedChange={(c) => setPicked((p) => { const n = new Set(p); if (c) n.add(t.tool); else n.delete(t.tool); return n; })} className="mt-0.5" />
                 <div className="min-w-0 flex-1">
                   <Label htmlFor={`setup-${t.tool}`} className="flex flex-wrap items-center gap-2">
                     {t.tool}
                     <Badge variant={t.required ? "destructive" : "secondary"}>{t.required ? "required" : "optional"}</Badge>
+                    {done && <span className="flex items-center gap-1 text-xs font-normal"><StateIcon state="installed" />Installed{t.version ? `, ${t.version}` : ""}</span>}
+                    {finished && notInstalled.includes(t.tool) && <span className="flex items-center gap-1 text-xs font-normal"><StateIcon state="failed" />Not installed</span>}
                     {step && <span className="flex items-center gap-1 text-xs font-normal"><StateIcon state={step.state} />{step.state}</span>}
                   </Label>
                   <p className="text-muted-foreground text-xs">{t.purpose}</p>
                   <p className="text-muted-foreground text-xs">{t.note}</p>
-                  {!can && <p className="text-xs">This one comes with the REO installer, or install it yourself: {t.fix}</p>}
-                  {step?.note && <p className="text-destructive text-xs break-words">{step.note}</p>}
+                  {!done && !t.installable && <p className="text-xs">This one comes with the REO installer, or install it yourself: {t.fix}</p>}
+                  {!done && steps[t.tool]?.note && <p className="text-destructive text-xs break-words">{steps[t.tool]?.note}</p>}
                 </div>
               </li>
             );
           })}
         </ul>
-        {installable.length === 0 && <p className="text-sm">Everything REO can install is already installed.</p>}
+        {allGood && <p role="status" className="flex items-center gap-2 text-sm font-medium"><StateIcon state="installed" />All good. Every QA tool is installed and ready.</p>}
+        {!allGood && installable.length === 0 && <p className="text-sm">Everything REO can install is already installed. Check the items still listed above.</p>}
         {message && <p role="alert" className="text-destructive text-sm">{message}</p>}
-        {finished && !failed.length && <p role="status" className="text-sm">Done.{restart ? " Restart REO so every tool is found." : ""}</p>}
+        {finished && !failed.length && !allGood && <p role="status" className="text-sm">Success. The tools you picked are installed.{restart ? " Restart REO so every tool is found." : ""}</p>}
         {finished && failed.length > 0 && <p role="status" className="text-sm">{failed.length} tool(s) did not install. You can retry them.{restart ? " Restart REO first if the tool says it was not found." : ""}</p>}
         <DialogFooter>
           {running ? (
             <Button type="button" variant="destructive" onClick={() => ctrl.current?.abort()}>Cancel</Button>
           ) : (
             <>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{finished ? "Close" : "Skip for now"}</Button>
+              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{finished || installable.length === 0 ? "Close" : "Skip for now"}</Button>
               {failed.length > 0 && <Button type="button" variant="outline" onClick={() => void start(failed)}>Retry failed</Button>}
-              {!finished && <Button type="button" disabled={!picked.size} onClick={() => void start()}>Install {picked.size} tool{picked.size === 1 ? "" : "s"}</Button>}
+              {!finished && installable.length > 0 && <Button type="button" disabled={!picked.size} onClick={() => void start()}>Install {picked.size} tool{picked.size === 1 ? "" : "s"}</Button>}
             </>
           )}
         </DialogFooter>
@@ -145,6 +161,9 @@ export function ToolSetupPanel() {
       </div>
       {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
       {!report && !error && <Skeleton className="h-24 w-full" />}
+      {report && report.tools.length > 0 && report.tools.every((t) => t.state === "installed") && (
+        <p role="status" className="flex items-center gap-2 text-sm font-medium"><StateIcon state="installed" />All good. Every QA tool is installed and ready.</p>
+      )}
       {report && (
         <ul className="divide-y rounded-lg border">
           {report.tools.map((t) => (

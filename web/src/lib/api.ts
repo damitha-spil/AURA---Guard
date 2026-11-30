@@ -5,6 +5,24 @@ export interface ApiResponse<T> {
   error?: string;
 }
 
+// A reply that is not JSON is never data, even with a 200 status: without the engine,
+// the desktop shell's file server answers /api routes with the app's own HTML page.
+const NOT_DATA = "The REO engine did not reply. Check that it is running, then restart the app.";
+
+async function readReply<T>(res: Response): Promise<ApiResponse<T>> {
+  const text = await res.text();
+  let parsed: unknown = {};
+  let ok = res.ok;
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch {
+    parsed = { error: res.ok ? NOT_DATA : text };
+    ok = false;
+  }
+  const err = typeof (parsed as { error?: string })?.error === "string" ? (parsed as { error: string }).error : undefined;
+  return { ok, status: res.status, data: parsed as T, ...(err ? { error: err } : {}) };
+}
+
 async function request<T>(url: string, init: RequestInit = {}): Promise<ApiResponse<T>> {
   try {
     const res = await fetch(url, {
@@ -14,15 +32,7 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<ApiRespo
         ...(init.headers || {}),
       },
     });
-    const text = await res.text();
-    let parsed: unknown = {};
-    try {
-      parsed = text ? JSON.parse(text) : {};
-    } catch {
-      parsed = { error: text };
-    }
-    const err = typeof (parsed as { error?: string })?.error === "string" ? (parsed as { error: string }).error : undefined;
-    return { ok: res.ok, status: res.status, data: parsed as T, ...(err ? { error: err } : {}) };
+    return await readReply<T>(res);
   } catch (e) {
     return { ok: false, status: 0, data: {} as T, error: (e as Error).message };
   }
@@ -82,15 +92,7 @@ export async function streamNdjson(
 export async function apiUpload<T>(url: string, file: File): Promise<ApiResponse<T>> {
   try {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-File-Type": file.type.slice(0, 100) }, body: file });
-    const text = await res.text();
-    let parsed: unknown = {};
-    try {
-      parsed = text ? JSON.parse(text) : {};
-    } catch {
-      parsed = { error: text };
-    }
-    const err = typeof (parsed as { error?: string })?.error === "string" ? (parsed as { error: string }).error : undefined;
-    return { ok: res.ok, status: res.status, data: parsed as T, ...(err ? { error: err } : {}) };
+    return await readReply<T>(res);
   } catch (e) {
     return { ok: false, status: 0, data: {} as T, error: (e as Error).message };
   }
