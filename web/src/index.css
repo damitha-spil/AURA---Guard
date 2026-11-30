@@ -471,8 +471,12 @@ html[data-reduce-motion] *::after {
   --diff-add: oklch(0.74 0.13 250);
   --diff-del: oklch(0.77 0.15 65);
 }
-.diff-add-line { background-color: color-mix(in oklab, var(--diff-add) 18%, transparent); }
-.diff-del-line { background-color: color-mix(in oklab, var(--diff-del) 18%, transparent); }
+.diff-add-line { background-color: color-mix(in oklab, var(--diff-add) 14%, transparent); box-shadow: inset 3px 0 0 var(--diff-add); }
+.diff-del-line { background-color: color-mix(in oklab, var(--diff-del) 14%, transparent); box-shadow: inset 3px 0 0 var(--diff-del); }
+.diff-add-gutter { background-color: color-mix(in oklab, var(--diff-add) 28%, transparent); color: var(--diff-add); }
+.diff-del-gutter { background-color: color-mix(in oklab, var(--diff-del) 28%, transparent); color: var(--diff-del); }
+.diff-add-word { background-color: color-mix(in oklab, var(--diff-add) 42%, transparent); border-radius: 3px; }
+.diff-del-word { background-color: color-mix(in oklab, var(--diff-del) 42%, transparent); border-radius: 3px; }
 .diff-add-text { color: var(--diff-add); }
 .diff-del-text { color: var(--diff-del); }
 /* Unwrapped lines scroll sideways with their tint; wrapped lines fit the width. */

@@ -6,6 +6,35 @@ export interface DiffLine {
   text: string;
   oldNo: number | null;
   newNo: number | null;
+  /** The part of `text` that differs from its paired line (start, end), for word-level colour. */
+  range?: [number, number];
+}
+
+/** A pair that shares less than this fraction of its text is shown whole, not word by word. */
+const MIN_SHARED = 0.3;
+
+/** Marks what changed inside each removed line and the added line beside it. */
+function markWords(lines: DiffLine[]): void {
+  for (let i = 0; i < lines.length; ) {
+    if (lines[i]!.kind !== "del") { i++; continue; }
+    let d = i;
+    while (lines[d]?.kind === "del") d++;
+    let a = d;
+    while (lines[a]?.kind === "add") a++;
+    for (let k = 0; k < Math.min(d - i, a - d); k++) {
+      const del = lines[i + k]!;
+      const add = lines[d + k]!;
+      const max = Math.min(del.text.length, add.text.length) - 1;
+      let p = 0;
+      while (p < max && del.text[1 + p] === add.text[1 + p]) p++;
+      let s = 0;
+      while (s < max - p && del.text[del.text.length - 1 - s] === add.text[add.text.length - 1 - s]) s++;
+      if (max <= 0 || (p + s) / max < MIN_SHARED) continue;
+      del.range = [1 + p, del.text.length - s];
+      add.range = [1 + p, add.text.length - s];
+    }
+    i = Math.max(a, i + 1);
+  }
 }
 
 export function parsePatch(patch: string): DiffLine[] {
@@ -36,6 +65,7 @@ export function parsePatch(patch: string): DiffLine[] {
       out.push({ kind: "same", text, oldNo: oldNo++, newNo: newNo++ });
     }
   }
+  markWords(out);
   return out;
 }
 
