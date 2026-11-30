@@ -6,6 +6,21 @@
 
 ---
 
+## QA tools setup fixed, 2026-11-30 (Claude Code)
+
+- **Bugs:** `qa-setup.ps1 -Only a,b` arrived as one string under `-File`, so with two or more tools nothing ran and it exited 0. `uv` was skipped when only a uv tool was picked. The dialog reset after the re-check, and "Done" was not verified.
+- **Changed:** `scripts/qa-setup.ps1`, `web/src/components/app/tool-setup.tsx` (success from the fresh report, "Not installed" rows, "All good" in dialog and Health panel). Not committed.
+- **Checks:** `-CheckOnly -Only "gitleaks,semgrep"` reported gitleaks, uv, semgrep; four winget pins found by `winget show`; `npm run web:build` passed; `engine/test/full-qa.test.ts` 14/14; `git diff --check` clean.
+- **Not verified:** a real install and the dialog in the running window. Restart REO.
+
+## Blank white window in the desktop app, 2026-11-30 (Claude Code)
+
+- **Cause:** `@pdf-lib/fontkit` (root) and `three` (web) were listed but not installed on this PC, so the engine exited at start. `src-tauri/src/main.rs` then left the window on the Tauri static server (port 1430), which answers `/api/*` with HTML and status 200. `HomeView` read `sys.guardrails.readOnlyRepos` from it and crashed.
+- **Changed:** ran `npm install` and `npm --prefix web install` (restored a line-ending-only `yarn.lock` change). `web/src/lib/api.ts`: new `readReply`; a non-JSON reply is now `ok: false` with a clear message. Not committed.
+- **Checks:** before the install, `node bin/aura-guard.mjs ui --no-open` failed with `ERR_MODULE_NOT_FOUND`; after, it printed its running address. `npm run web:build` exit 0. `git diff --check` clean.
+- **Not verified:** the restarted desktop window; `npm test`. `selenium-webdriver@4.54.0` warns that it wants Node 26.12.1 or later (installed: 26.10.0).
+- **Next (owner):** stop `cargo tauri dev` and run it again. Idea: `main.rs` should show an error when the engine fails to start.
+
 ## Richer Pull Requests & Full-Page PR Detail (replacing side Sheet), 2026-11-30 (Antigravity)
 
 - **What:** Finished the read-only Pull Requests upgrade across backend and frontend, completely removing `PullSheet` (all callers including `PullsView` and `ReposView` now open a full-page detail view inside the main content area with sidebar preserved and `Back to list` + `Escape` restoring list search, filters, and scroll position):

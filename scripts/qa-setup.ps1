@@ -12,6 +12,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+# With -File, PowerShell passes "a,b" as one string, so split it here.
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+
 $repo = Split-Path -Parent $PSScriptRoot
 $tools = Get-Content -Raw (Join-Path $PSScriptRoot 'qa-tools.json') | ConvertFrom-Json
 $toolDir = Join-Path $env:LOCALAPPDATA 'SPIL-REO\qa-tools'
@@ -92,6 +95,9 @@ foreach ($t in $tools.winget) {
     if ($LASTEXITCODE -ne 0) { throw "winget exit $LASTEXITCODE" }
   }
 }
+
+# A tool installed with uv needs uv first, even when only the tool was picked.
+if ($Only.Count -gt 0 -and @($tools.uv | Where-Object { $Only -contains $_.name }).Count -gt 0) { $Only += 'uv' }
 
 Install-Step 'uv' { Test-Tool 'uv' } {
   & winget install --id astral-sh.uv -e --accept-package-agreements --accept-source-agreements --disable-interactivity
