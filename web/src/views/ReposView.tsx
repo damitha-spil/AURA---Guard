@@ -35,6 +35,9 @@ const api = (id: string, rest = "") => `/api/repos/${encodeURIComponent(id)}${re
  * Loads a URL, and forgets the old answer as soon as the URL changes so it is never shown
  * under a new heading. A null URL loads nothing.
  */
+/** Usual merge targets, in order of preference; the first one present becomes the default base. */
+const MERGE_TARGETS = ["origin/development", "development", "origin/main", "main", "origin/master", "master"];
+
 function useLoad<T>(url: string | null, check: (data: T) => boolean, reload = 0) {
   const [state, setState] = React.useState<{ key: string; data?: T; error?: string } | null>(null);
   const key = `${url}#${reload}`;
@@ -253,6 +256,16 @@ function Detail({
     reload,
   );
   const list = branches.data?.branches ?? [];
+  // Compare against the branch work merges into, so the branch's own commits show, not only uncommitted files.
+  const basePicked = React.useRef(false);
+  React.useEffect(() => {
+    if (basePicked.current || !branches.data) return;
+    const current = branches.data.current ?? repo.branch;
+    const names = new Set(branches.data.branches.map((b) => b.name));
+    const target = MERGE_TARGETS.find((n) => names.has(n) && n !== current);
+    if (target) setBase(target);
+    basePicked.current = true;
+  }, [branches.data, repo.branch]);
   const targetLibBranch = head === WORKTREE ? (branches.data?.current ?? repo.branch ?? base) : head;
   const [libSnapshots, setLibSnapshots] = React.useState<Array<{ id: string; repoId: string; branch: string; fileCount: number; symbolCount: number; docCount: number; scannedAt: string }>>([]);
   const [scanningLib, setScanningLib] = React.useState(false);
@@ -340,7 +353,7 @@ function Detail({
       />
       <Status repo={repo} />
       <div className="flex flex-wrap items-end gap-3">
-        <RefPicker label="Base" value={base} branches={list} onPick={setBase} />
+        <RefPicker label="Base" value={base} branches={list} onPick={(b) => { basePicked.current = true; setBase(b); }} />
         <RefPicker label="Compare" value={head} branches={list} withWorktree onPick={setHead} />
       </div>
       {branches.error && (

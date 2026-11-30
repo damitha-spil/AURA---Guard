@@ -31,13 +31,31 @@ export function Counts({ additions, deletions }: { additions: number | null; del
 const tint = (l: DiffLine | null) =>
   l?.kind === "add" ? "diff-add-line" : l?.kind === "del" ? "diff-del-line" : l?.kind === "hunk" ? "bg-muted text-muted-foreground" : l?.kind === "meta" ? "text-muted-foreground" : "";
 
-const Num = ({ n }: { n: number | null }) => <span className="text-muted-foreground w-10 shrink-0 pr-2 text-right select-none">{n ?? ""}</span>;
+const gutter = (l: DiffLine | null) => (l?.kind === "add" ? "diff-add-gutter" : l?.kind === "del" ? "diff-del-gutter" : "");
+
+const Num = ({ n, line }: { n: number | null; line: DiffLine | null }) => (
+  <span className={cn("text-muted-foreground w-10 shrink-0 pr-2 text-right select-none", gutter(line))}>{n ?? ""}</span>
+);
+
+/** The line's text, with the changed words picked out. The first character is the +/- marker. */
+function Text({ line }: { line: DiffLine }) {
+  const body = line.text || " ";
+  if (!line.range) return <>{body}</>;
+  const [from, to] = line.range;
+  return (
+    <>
+      {body.slice(0, from)}
+      <span className={line.kind === "add" ? "diff-add-word" : "diff-del-word"}>{body.slice(from, to)}</span>
+      {body.slice(to)}
+    </>
+  );
+}
 
 function Cell({ line, side }: { line: DiffLine | null; side: "old" | "new" }) {
   return (
     <div className={cn("flex min-w-0", tint(line), !line && "bg-muted/40")}>
-      <Num n={line ? (side === "old" ? line.oldNo : line.newNo) : null} />
-      <code className="min-w-0 flex-1">{line?.text || " "}</code>
+      <Num n={line ? (side === "old" ? line.oldNo : line.newNo) : null} line={line} />
+      <code className="min-w-0 flex-1">{line ? <Text line={line} /> : " "}</code>
     </div>
   );
 }
@@ -69,9 +87,9 @@ function Patch({ patch, split }: { patch: string; split: boolean }) {
           <div className="diff-lines">
             {shown.map((l, i) => (
               <div key={i} className={cn("flex", tint(l))}>
-                <Num n={l.oldNo} />
-                <Num n={l.newNo} />
-                <code className="min-w-0 flex-1 pr-2">{l.text || " "}</code>
+                <Num n={l.oldNo} line={l} />
+                <Num n={l.newNo} line={l} />
+                <code className="min-w-0 flex-1 pr-2"><Text line={l} /></code>
               </div>
             ))}
           </div>
