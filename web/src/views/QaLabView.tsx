@@ -33,6 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { FullQaCard } from "@/components/app/full-qa-card";
+import { QaLabPanel } from "@/components/app/qa-lab-panel";
 import { Page, PageHeader, ResultView } from "@/components/app/page";
 import { apiDelete, apiGet, apiPost, streamNdjson } from "@/lib/api";
 import { confirmedPost, confirmedStream } from "@/lib/confirmed-post";
@@ -40,7 +41,7 @@ import { applyFullQaEvent, emptyView, viewFromResult } from "@/lib/full-qa";
 import type { FqResult, FqView } from "@/lib/full-qa";
 import { cn } from "@/lib/utils";
 
-type CategoryId = "app-mcp" | "ui" | "code-qe" | "security" | "api-load" | "backend";
+type CategoryId = "lab" | "app-mcp" | "ui" | "code-qe" | "security" | "api-load" | "backend";
 type AppStepAction = "navigate" | "click" | "type" | "press" | "wait" | "assert_text" | "assert_visible" | "screenshot" | "snapshot";
 
 interface McpServerLite {
@@ -111,6 +112,7 @@ const CATEGORIES: readonly {
   desc: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  { id: "lab", label: "Autonomous lab", desc: "Learn a repo, run it, test it safely", icon: Bot },
   { id: "app-mcp", label: "Target App MCP & Selenium", desc: "Connect dev app MCP & click/test UI", icon: Plug },
   { id: "ui", label: "UI, Visual & A11y", desc: "Desktop crawler, ARIA, WCAG, CWV", icon: Monitor },
   { id: "code-qe", label: "Code Quality & QE", desc: "AST, dead code, boundaries, drift", icon: Code2 },
@@ -1127,6 +1129,8 @@ export function QaLabView({ onFullQa }: { onFullQa?: (prompt: string) => void } 
               </Card>
             </div>
           )}
+
+          {category === "lab" && <QaLabPanel />}
 
           {category === "backend" && (
             <Card>

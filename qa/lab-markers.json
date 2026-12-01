@@ -1,0 +1,8 @@
+{
+  "$comment": "QA Lab process markers (product defaults). Regex sources, case-insensitive, tested against one output line. A company adds more in qa/lab-markers.local.json (same shape; lists are added to these, never replaced). 'ready' only starts the check: a run is ready when the app's QA MCP also answers.",
+  "ready": ["listening on", "server listening", "ready in \\d", "Local:\\s+https?://"],
+  "building": ["^\\s*Compiling\\s", "^\\s*Building\\b", "Blocking waiting for file lock", "^\\s*Downloading\\s", "^\\s*Fresh\\s"],
+  "rebuild": ["File change detected", "Rebuilding", "hmr update", "page reload"],
+  "error": ["^\\s*error(\\[E\\d+\\])?:", "could not compile", "npm ERR!", "ERR_MODULE_NOT_FOUND", "\\bFATAL\\b", "Failed to resolve import", "Could not bind", "EADDRINUSE", "address already in use"],
+  "panic": ["panicked at", "thread '.*' panicked", "stack overflow", "STATUS_ACCESS_VIOLATION", "Unhandled (?:Rejection|promise rejection)", "Uncaught (?:Exception|Error)"]
+}

@@ -24,7 +24,7 @@ Do not commit or push unless the owner asks.
   size caps, cancellable). Only the allow-listed READ-ONLY tools in `engine/src/chat/agent-loop.ts` exist:
   search notes, read a note, list/read/find files (secret files refused, values redacted), git log/branches/diff
   (hardened runner), web search/fetch (only when Web search is on), defects, QA runs, health, pull request list.
-  There is no write, shell, git write, PR comment, ERP, desktop-click or notification tool. (The owner-requested Full QA run, ADR-002, is started by REO code from an explicit request, never by a model.) Adding one needs the
+  There is no git write, PR comment, ERP, desktop-click or notification tool, and no write or shell tool that a model can run on its own. (The owner-requested Full QA run, ADR-002, and the QA Lab, ADR-003, which may start a repo's dev command and restores the app's data afterwards, are started by REO code from a confirmed request, never by a model. ADR-004: the chat classifies a message first, so a question or a complaint never starts work; files, documents, web, terminal, memory, skills, chart and clarify tools are REO code behind the Tools page switches. Web and the terminal are off until the owner turns them on, registered repos stay read only, and anything that changes data or runs a command shows the exact action and runs only after the person confirms; the blocked-command list is data in `qa/command-rules.json`.) Adding one needs the
   owner's separate decision and an ADR. "Sub-agents" are role passes of the same selected model, run one after
   another, never separate programs.
 - Guard **suggests**. It never commits, merges or writes to an ERP.
@@ -63,6 +63,8 @@ Do not commit or push unless the owner asks.
 | `engine/src/cli/` | `aura-guard` command line; words in `copy.ts` |
 | `engine/src/capture/` | read the capture spool, draft ai-log entries |
 | `engine/src/{agents,automation,learning,memory}/` | 12 specialist agents, parallel swarm, self-learning routing, automation harness, 3-layer QA memory, REO-created custom creations |
+| `engine/src/qa/lab/` | **QA Lab** (docs/qa-lab-autonomous-qa.md): learn a repo, run its dev command, safe UI pass, flows, scenarios, app-data snapshot and restore |
+| `engine/src/chat/actions/` | **Chat actions** (docs/adr/004-chat-actions.md): message kind (`kind.ts`), capability catalogue, planner, executors, result cards, the tool groups (`tools-*.ts`, `tool-host.ts`), command rules and runner |
 | `engine/src/{review,qa,qe,prs,quiz,rules,logcheck,support,defects,followups,reports,steps,tools}/` | roles, QA/DevSecOps, QE brain, defect tracking, tools registry, and reporting |
 | `engine/src/{chat,server,brain,repos}/` | HTTP/NDJSON API server, multi-provider brain (`OPENAI_COMPAT` + CLIs), read-only safe git runner |
 | `web/` | the app (React 19, Vite, Tailwind v4, shadcn/ui, Three.js; built to `web/dist`; CSP-strict: no inline `style={{}}` in views) |

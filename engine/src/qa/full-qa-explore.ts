@@ -21,6 +21,8 @@ export const MAX_DEPTH = 2;
 export const MAX_EXPLORE_MS = 15 * 60_000;
 /** Time given to the page to react before it is read again. */
 export const SETTLE_MS = 150;
+/** Safe mode types only into fields that are plainly a search or chat box. */
+export const SAFE_TEXT_FIELD = /search|find|filter|ask|message|chat|prompt|type here/i;
 /** Harmless text typed into fields, then cleared. */
 export const SAMPLE_TEXT = "reo qa sample";
 
@@ -42,6 +44,11 @@ export interface ExploreDeps {
   now: () => number;
   sleep: (ms: number) => Promise<void>;
   phase?: PhaseId;
+  /**
+   * QA Lab safe mode: press only ordinary controls. Risky, run-ending, forced-hidden controls and text fields that
+   * are not a search or chat box are listed as not pressed. Full QA (ADR 002) leaves this off and presses everything.
+   */
+  skipRisky?: boolean;
 }
 
 export interface ExploreOutcome {
@@ -328,6 +335,12 @@ export class Explorer {
         force = got.force;
       }
       if (!el.ref && !el.selector) { this.skip(cov, label, "no ref, test id or label to address it by"); continue; }
+      if (this.d.skipRisky) {
+        const v = classifyRisk(el, this.d.list);
+        if (v.risk !== "ordinary") { this.skip(cov, label, `not pressed (safe mode): ${v.reason ?? v.risk}`); continue; }
+        if (force) { this.skip(cov, label, "hidden control: not forced in safe mode"); continue; }
+        if (isTextInput(el) && !SAFE_TEXT_FIELD.test(`${el.ariaLabel ?? ""} ${el.name ?? ""} ${el.placeholder ?? ""} ${el.testId ?? ""}`)) { this.skip(cov, label, "text field: not typed in safe mode (it could save by itself)"); continue; }
+      }
       if (classifyRisk(el, this.d.list).risk === "run-ending") {
         this.deferred.push({ route, key, label });
         continue;

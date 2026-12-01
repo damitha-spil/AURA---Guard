@@ -115,13 +115,13 @@ test("ndjson: a QA request streams agent, steps, qa, then answer, in that order,
   } finally { await s.stop(); f.cleanup(); }
 });
 
-test("ndjson: 'Can you QA it' with no resolvable target asks (needs-input, then answer) and runs nothing", async () => {
+test("ndjson: 'QA it' with no resolvable target asks (needs-input, then answer) and runs nothing", async () => {
   const f = repoWithHistory();
   const none: GuardConfig = { ...f.cfg, repos: [] };
   const s = await start(none);
   try {
     const id = await s.newChat();
-    const ev = await s.events(id, { question: "Can you QA it" });
+    const ev = await s.events(id, { question: "QA it" });
     const types = ev.map((e) => e["type"]);
     assert.deepEqual(types.filter((t) => t !== "step"), ["agent", "agent", "needs-input", "answer"]);
     const ni = ev.find((e) => e["type"] === "needs-input")!;
@@ -137,6 +137,20 @@ test("ndjson: 'Can you QA it' with no resolvable target asks (needs-input, then 
     const ev2 = await s.events(id, { question: "the refund flow" });
     assert.equal(ev2[0]!["type"], "agent");
     assert.ok(ev2.some((e) => e["type"] === "qa"));
+  } finally { await s.stop(); f.cleanup(); }
+});
+
+test("ndjson: 'Can you QA it' is a question: it gets an answer and an offer, and the QA agent is not started", async () => {
+  const f = repoWithHistory();
+  const s = await start(f.cfg);
+  try {
+    const id = await s.newChat();
+    for (const q of ["Can you QA it", "can you QA something?", "i havent told you to QA yet i just asked"]) {
+      const ev = await s.events(id, { question: q });
+      assert.ok(!ev.some((e) => e["type"] === "agent" || e["type"] === "qa"), q);
+      assert.equal(ev.at(-1)!["type"], "answer", q);
+    }
+    assert.equal(s.calls.length, 0, "no model call for a question or a complaint");
   } finally { await s.stop(); f.cleanup(); }
 });
 

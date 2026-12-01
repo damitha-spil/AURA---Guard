@@ -64,7 +64,7 @@ export type ToolName =
   | "search_notes" | "read_note" | "list_dir" | "read_file" | "find_text" | "git_log" | "git_branches" | "git_diff"
   | "web_search" | "web_fetch" | "list_defects" | "list_qa_runs" | "health" | "list_pulls" | "run_agent"
   | "create_followup" | "create_task" | "propose_note" | "draft_defect" | "open_attachment" | "open_link"
-  | "update_todos" | "ask_user";
+  | "update_todos" | "ask_user" | "use_tool";
 
 /**
  * Named tool sets: the read-only tools offered for a kind of task. Anything not listed for a set is not
@@ -115,6 +115,7 @@ const TOOLS: ToolSpec[] = [
   { name: "open_link", usage: '{"url": "https://..."}  ask the owner to open a link to Azure DevOps or GitHub in the browser (card; nothing opens until approved)', act: true },
   { name: "update_todos", usage: '{"items": [{"text": "step", "done": false}]}  replace the visible to-do list of this chat (max 50). Use it for requests with several parts; keep it current as you finish steps', todo: true },
   { name: "ask_user", usage: '{"question": "one short question", "options": ["choice A", "choice B"]}  ask the user ONE clarifying question with 2 to 5 clickable choices when the request is ambiguous; the run ends and waits for the choice', ask: true },
+  { name: "use_tool", usage: '{"tool": "write_file", "args": {"path": "scratch/notes.txt", "content": "..."}}  use one of REO\'s workspace tools: files (read_document, search_files, write_file, patch), documents (create_csv, create_excel, create_word, create_pdf, create_pptx, preview_file), web (web_search, web_fetch, browser_render), terminal (run_shell, process_start, process_manage), memory (memory, memory_save, memory_search, knowledge_search, knowledge_update, knowledge_forget, memory_backup), skills (skills_list, skill_view, skill_manage), charts (show_chart, show_diagram) and clarify. Reads run at once. Anything that changes data or runs a command shows the owner a card with the exact action and runs only if approved. Some tools stay off until the owner turns them on; a refusal says so. Never put a value in a document that the user or a tool result did not give', act: true },
   { name: "run_agent", usage: `{"agent": "qa|qe|review|security|api|knowledge|report|a11y|perf|release|architect|triage", "task": "what to look at"}  a role pass of the same model with a narrower tool set` },
 ];
 
@@ -153,6 +154,14 @@ export interface AgentDeps {
     approve: (r: Pick<ApprovalRequest, "kind" | "title" | "detail" | "run">) => Promise<ApprovalOutcome>;
     attachments: () => { id: string; name: string; open: () => Promise<void> }[];
     openLink: (url: string) => Promise<void>;
+  };
+  /**
+   * REO's workspace tools (chat/actions/tool-host.ts), for use_tool. `prepare` checks a call and describes it; `run` does it.
+   * A call that needs confirmation runs only inside an approval card that REO shows; the model never calls `run` itself.
+   */
+  hostTool?: {
+    prepare: (tool: string, args: Record<string, unknown>) => Promise<{ ok: false; refused: string } | { ok: true; needsConfirm: boolean; title: string; detail: string; changes: boolean }>;
+    run: (tool: string, args: Record<string, unknown>, confirmed: boolean) => Promise<{ ok: boolean; text: string }>;
   };
   /** The to-do list of this chat; when set, update_todos is on. */
   todos?: { get: () => TodoItem[]; set: (items: unknown) => { ok: true; items: TodoItem[] } | { ok: false; error: string } };
@@ -209,7 +218,10 @@ export function parseReply(raw: string): Parsed {
 }
 
 /** A role pass never gets these: it cannot start another pass (depth 1), ask the owner, or keep the chat's list. */
-const NEVER_IN_ROLE_PASS: ReadonlySet<ToolName> = new Set<ToolName>(["run_agent", "ask_user", "update_todos"]);
+/** Starts the result of a tool that changed only REO's own data without a card (a saved memory), so the closing line counts it. */
+const OWN_DATA_DONE = "Done in REO's own data.";
+
+const NEVER_IN_ROLE_PASS: ReadonlySet<ToolName> = new Set<ToolName>(["run_agent", "ask_user", "update_todos", "use_tool"]);
 
 /**
  * Delegation rule: a role pass may use only what is BOTH in the parent's allowed set and in the role's set, so it
@@ -321,6 +333,16 @@ async function runTool(name: ToolName, args: Record<string, unknown>, d: AgentDe
       if (!url) throw new ToolError("Only https links to Azure DevOps or GitHub can be opened.");
       const open = d.actions.openLink;
       return outcomeText(await d.actions.approve({ kind: "open_link", title: "Open a link in the browser", detail: url, run: async () => { await open(url); return "Opened the link in the browser."; } }));
+    }
+    case "use_tool": {
+      if (!d.actions || !d.hostTool) throw new ToolError("The workspace tools are not available here.");
+      const tool = str(args["tool"], 40);
+      const targs = args["args"] && typeof args["args"] === "object" && !Array.isArray(args["args"]) ? (args["args"] as Record<string, unknown>) : {};
+      const host = d.hostTool;
+      const prep = await host.prepare(tool, targs);
+      if (!prep.ok) throw new ToolError(prep.refused);
+      if (!prep.needsConfirm) { const r = await host.run(tool, targs, false); return `${prep.changes && r.ok ? OWN_DATA_DONE + " " : ""}${r.text}`; }
+      return outcomeText(await d.actions.approve({ kind: "tool_action", title: prep.title, detail: prep.detail, run: async () => (await host.run(tool, targs, true)).text }));
     }
     case "update_todos": {
       if (!d.todos) throw new ToolError("The to-do list is not available here.");
@@ -452,7 +474,7 @@ export async function runAgent(input: AgentInput, d: AgentDeps): Promise<AnswerR
       emit({ id: stepId, kind: "run", status: "error", label: lbl, detail: "Result looked like a secret", ms: now() - ts });
       throw new Stop({ ok: true, sources: [], text: `I stopped: the result of ${tool} looked like it holds a secret (${m.blocked.map((b) => b.kind).join(", ")}). Nothing was sent to the model.` });
     }
-    if ((tool === "open_attachment" || tool === "open_link") && out.startsWith("Approved by the owner")) acted++;
+    if ((tool === "open_attachment" || tool === "open_link" || tool === "use_tool") && (out.startsWith("Approved by the owner") || out.startsWith(OWN_DATA_DONE))) acted++;
     // Instructions hidden in tool output (a file, a note, a web page) are marked, not removed.
     const flagged = markThreats(out, `the result of ${tool}`);
     if (flagged.flags.length) {

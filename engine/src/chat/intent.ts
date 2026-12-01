@@ -3,6 +3,7 @@
 // so a person can read why a message was routed the way it was (the `reason` field says which).
 
 import type { ChatTurn } from "./answer.ts";
+import { classifyMessage } from "./actions/kind.ts";
 
 export type Intent = "qa" | "ask";
 
@@ -86,6 +87,9 @@ export function detectIntent(message: string, history: ChatTurn[] = []): IntentR
   if (lastBot && isHead(lastBot.text, QA_RESULT_HEAD) && isRunConfirmation(m)) {
     return { intent: "qa", confidence: 0.9, reason: "confirming the journey run offered above" };
   }
+
+  // A complaint or a clarification ("I haven't told you to QA yet, I just asked") never asks for QA.
+  if (classifyMessage(m, history).kind === "correction") return { intent: "ask", confidence: 0.95, reason: "a complaint or a clarification, not a request" };
 
   const interrogative = QUESTION_START.test(m);
   const strong =

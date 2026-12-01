@@ -32,6 +32,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@pdf-lib/fontkit": "^1.1.1",
     "axe-core": "4.14.1",
+    "jszip": "^3.10.2",
     "pdf-lib": "^1.17.1",
     "playwright-core": "^1.65.1",
     "selenium-webdriver": "4.54.0",

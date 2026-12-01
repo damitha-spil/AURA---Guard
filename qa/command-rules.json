@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "note": "Rules for the chat's 'run a command' action (docs/adr/004-chat-actions.md). Data, not code: a company adds to them in qa/command-rules.local.json (lists are added to, never replaced). A blocked command is refused even when the person confirms. The blocklist is a seat belt, not a sandbox: confirmation, the working-folder limit and the secret-free environment are the other layers.",
+  "protectedBranches": ["main", "master"],
+  "branchWriteSubcommands": ["push", "commit", "merge", "cherry-pick", "revert", "rebase", "am"],
+  "dirtyGuarded": [
+    { "id": "git-reset-hard", "pattern": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?reset\\b[^\\n;|&]*--hard\\b", "why": "git reset --hard throws away uncommitted work" },
+    { "id": "git-clean-force", "pattern": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?clean\\b[^\\n;|&]*-[a-z]*f[a-z]*", "why": "git clean -f deletes untracked files for good" }
+  ],
+  "blocked": [
+    { "id": "force-push", "pattern": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?push\\b[^\\n;|&]*(?:--force(?![-\\w])|\\s-[a-z]*f[a-z]*(?:\\s|$)|\\s\\+\\S)", "why": "A force push can overwrite other people's work. Only --force-with-lease is allowed." },
+    { "id": "push-to-protected", "pattern": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?push\\b[^\\n;|&]*(?<![\\w.-])(?:main|master)(?![\\w.-])", "why": "Nothing is pushed to main or master from here." },
+    { "id": "commit-to-protected", "pattern": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:checkout|switch)\\b[^\\n;|&]*(?<![\\w.-])(?:main|master)(?![\\w.-])[^\\n]*(?:&&|;)\\s*git\\s+(?:commit|push|merge)", "why": "Nothing is committed to main or master from here." },
+    { "id": "disk-and-format", "pattern": "(?<![\\w-])(?:format(?:-volume)?\\s+[a-z]:|diskpart|fdisk|mkfs(?:\\.\\w+)?|dd\\s+if=|clear-disk|initialize-disk|remove-partition|new-partition|bcdedit|cipher\\s+/w)(?![\\w-])", "why": "Disk, partition and format changes are never run from chat." },
+    { "id": "registry", "pattern": "\\b(?:reg(?:\\.exe)?\\s+(?:add|delete|import|load|unload|copy|restore)|new-itemproperty|set-itemproperty|remove-itemproperty|remove-item\\s+hk(?:lm|cu)|new-item\\s+hk(?:lm|cu))\\b|\\bhk(?:lm|cu):", "why": "The Windows registry is never changed from chat." },
+    { "id": "services", "pattern": "\\b(?:sc(?:\\.exe)?\\s+(?:create|delete|config|stop|start|failure)|new-service|set-service|stop-service|start-service|restart-service|remove-service|net\\s+(?:stop|start)|systemctl\\s+(?:stop|start|disable|enable|restart)|launchctl)\\b", "why": "Services are never started, stopped or changed from chat." },
+    { "id": "firewall", "pattern": "\\b(?:netsh\\s+(?:advfirewall|firewall)|new-netfirewallrule|set-netfirewallrule|remove-netfirewallrule|disable-netfirewallrule|ufw\\s|iptables|nft\\s)", "why": "Firewall rules are never changed from chat." },
+    { "id": "accounts", "pattern": "\\b(?:net\\s+(?:user|localgroup)|new-localuser|set-localuser|remove-localuser|add-localgroupmember|remove-localgroupmember|useradd|userdel|usermod|passwd|chpasswd|runas)\\b", "why": "User accounts and passwords are never changed from chat." },
+    { "id": "download-into-shell", "pattern": "(?:\\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\\b[^\\n]*\\|\\s*(?:iex|invoke-expression|sh|bash|zsh|pwsh|powershell|cmd|python3?|node|ruby|perl)\\b)|(?:\\biex\\b\\s*\\(?\\s*(?:\\(?\\s*new-object\\s+net\\.webclient|iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget))|(?:\\|\\s*(?:iex|invoke-expression)\\b)", "why": "A download is never piped into a shell." },
+    { "id": "secret-files", "pattern": "(?:^|[\\s\\\\/\"'])(?:\\.env(?:\\.[\\w.-]+)?|\\.netrc|\\.npmrc|\\.pypirc|\\.git-credentials|\\.aws[\\\\/]credentials|id_rsa|id_ed25519|id_ecdsa|[\\w.-]*\\.(?:pem|pfx|p12|keystore|jks)|secrets?\\.(?:json|ya?ml|txt)|credentials(?:\\.json)?)(?=$|[\\s\"'|;&])|[\\\\/]\\.ssh\\b|\\.gnupg\\b", "why": "Secret files are never read or printed." },
+    { "id": "secret-env", "pattern": "\\b(?:printenv|get-childitem\\s+env:|gci\\s+env:|dir\\s+env:|ls\\s+env:|get-item\\s+env:)|(?:^|[;&|]\\s*)(?:env|set|export)\\s*(?:$|[;&|])|\\$env:\\w*(?:key|token|secret|password|passwd|credential|pat)\\w*|\\$\\{?\\w*(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)\\w*\\}?|%\\w*(?:TOKEN|SECRET|PASSWORD|CREDENTIAL|API_?KEY)\\w*%", "why": "Environment variables that can hold tokens are never printed." },
+    { "id": "secret-stores", "pattern": "\\b(?:cmdkey|vaultcmd|gh\\s+auth\\s+token|az\\s+account\\s+get-access-token|gcloud\\s+auth\\s+print-(?:access|identity)-token|aws\\s+configure\\s+get|security\\s+find-(?:generic|internet)-password|git\\s+config\\b[^\\n]*(?:token|password|credential)|git\\s+credential\\s+(?:fill|approve|reject)|get-credential|convertfrom-securestring|dpapi)\\b", "why": "Secret stores are never read from chat." }
+  ],
+  "scratchOnlyDeletes": [
+    { "id": "recursive-delete", "pattern": "\\b(?:rm\\s+-[a-z]*r[a-z]*|rm\\s+--recursive|remove-item\\b[^\\n;|&]*-recurse|ri\\s+[^\\n;|&]*-recurse|del\\s+[^\\n;|&]*/s|rd\\s+[^\\n;|&]*/s|rmdir\\s+[^\\n;|&]*/s|rmdir\\s+-[a-z]*r|shutil\\.rmtree|rimraf)\\b", "why": "Deleting a folder and everything in it is only allowed inside REO's scratch folder." }
+  ],
+  "readOnly": [
+    { "program": "git", "subcommands": ["status", "log", "diff", "branch", "show", "rev-parse", "ls-files", "remote", "describe", "shortlog", "blame"], "blockedFlags": ["--output", "-o", "--ext-diff", "--textconv", "-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy", "--set-upstream", "--unset-upstream", "--edit-description", "add", "set-url", "remove", "rename", "prune"] },
+    { "program": "ls" },
+    { "program": "dir" },
+    { "program": "get-childitem" },
+    { "program": "cat" },
+    { "program": "type" },
+    { "program": "get-content" },
+    { "program": "npm", "argLists": [["test"], ["run", "test"], ["run", "check"], ["run", "typecheck"], ["run", "lint"], ["run", "web:build"]] },
+    { "program": "cargo", "subcommands": ["test", "check"] }
+  ],
+  "longRunning": [
+    "\\b(?:npm|yarn|pnpm)\\s+(?:run\\s+)?(?:dev|serve|start|watch|preview|storybook)(?:[:\\w-]*)\\b",
+    "\\bcargo\\s+(?:tauri\\s+)?(?:dev|watch|run)\\b",
+    "\\b(?:vite|webpack-dev-server|next\\s+dev|nodemon|http-server)\\b",
+    "\\bnode\\b[^\\n;|&]*--watch\\b"
+  ],
+  "limits": {
+    "timeoutSeconds": 120,
+    "maxTimeoutSeconds": 900,
+    "longRunningStartupSeconds": 15,
+    "maxLines": 2000,
+    "cardLines": 400,
+    "cardLineChars": 300,
+    "maxCommandChars": 4000,
+    "maxScriptChars": 20000
+  }
+}

@@ -79,6 +79,10 @@ import { kindOfName, triage } from "@/lib/preview";
 import { friendlyStep } from "@/lib/step-labels";
 import { BASIC_COMMANDS, SLASH_MENU, isRunnerCommand, slashName } from "@/lib/slash";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut, apiUpload, streamNdjson } from "@/lib/api";
+import { ActionCard } from "@/components/app/action-card";
+import { asCard } from "@/lib/chat-card";
+import type { ChatCard } from "@/lib/chat-card";
+import { CANCELLED, confirmedStream } from "@/lib/confirmed-post";
 
 interface WorkStep {
   /** Engine step id: the same id again updates the same row. */
@@ -116,6 +120,8 @@ interface ChatMsg {
   needsInput?: Clarify;
   /** Full QA card: live state, or the stored result of a finished run (after a reload). */
   fullQa?: FqView | FqResult;
+  /** What REO did or offers to do from this message: a run, a command, a list, a file, a chart. */
+  card?: ChatCard;
   /** Marks the reply of a run started in this window, so updates reach only that bubble. */
   run?: number;
 }
@@ -651,6 +657,7 @@ export function WorkspaceView({
       let approvals: ApprovalInfo[] = [];
       let fqView: FqView | undefined;
       let clarify: Clarify | undefined;
+      let card: ChatCard | undefined;
       activity.current = { at: Date.now(), step: "" };
 
       if (runner) {
@@ -676,7 +683,7 @@ export function WorkspaceView({
         ).catch(() => {});
         if (!finished && !ctrl.signal.aborted) reply({ text: output || "The command did not finish.", error: true });
       } else if (cid) {
-        await streamNdjson(
+        await confirmedStream(
           `/api/chats/${cid}/ask`,
           { question: q, ...(withFiles ? { attachments: files!.map((f) => f.id) } : {}), notesOnly, ...(webSearch && !notesOnly ? { webSearch: true } : {}), ...(agentOn ? {} : { agent: false }), ...(opts?.mission ? { mission: true } : {}), ...(skill && agentOn && !notesOnly ? { skill: skill.name } : {}), ...(choice === "agent" ? { mode: "ask" } : {}) },
           (ev) => {
@@ -688,6 +695,9 @@ export function WorkspaceView({
             } else if (ev.type === "fullqa" && ev.event && typeof ev.event === "object") {
               fqView = applyFullQaEvent(fqView ?? emptyView(), ev.event as Record<string, unknown>);
               reply({ text: "", pending: true, streaming: true, fullQa: fqView });
+            } else if (ev.type === "card") {
+              card = asCard(ev.card) ?? card;
+              reply({ text: streamed, pending: true, streaming: true, ...(card ? { card } : {}), work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
             } else if (ev.type === "approval" && ev.approval && typeof ev.approval === "object") {
               approvals = upsertById(approvals, ev.approval as ApprovalInfo);
               reply({ text: streamed || "Working...", pending: true, streaming: streamed !== "", approvals: [...approvals], work: { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: [...work] } });
@@ -714,11 +724,14 @@ export function WorkspaceView({
                 sources: Array.isArray(ev.sources) ? (ev.sources as ChatMsg["sources"]) : [],
                 ...(approvals.length ? { approvals } : {}),
                 ...(fqView?.result ? { fullQa: fqView } : {}),
+                ...((asCard(ev.card) ?? card) ? { card: (asCard(ev.card) ?? card)! } : {}),
                 ...(Array.isArray(ev.created) && ev.created.length ? { created: ev.created as CreatedInfo[] } : {}),
                 work: work.length ? { secs: Math.max(1, Math.round((Date.now() - started) / 1000)), steps: work } : undefined,
               });
             } else if (ev.type === "error") {
-              reply({ text: errorText(ev.message), error: true });
+              // A "no" at the confirm question is a choice, not a failure.
+              if (ev.error === CANCELLED) reply({ text: "Cancelled. Nothing was run." });
+              else reply({ text: errorText(ev.message), error: true });
             }
           },
           ctrl.signal,
@@ -1489,7 +1502,17 @@ export function WorkspaceView({
                           onRerun={(app) => runPrompt(`do full QA test on ${app}`)}
                         />
                       )}
-                      {(!m.swarm || m.text) && !(m.fullQa && m.pending) && (
+                      {m.card && (
+                        <ActionCard
+                          card={m.card}
+                          canAnswer={m === lastMessage && !m.pending}
+                          busy={busy || missionList.length > 0}
+                          onYes={() => void runPrompt("Yes, run it")}
+                          onNo={() => void runPrompt("No, not now")}
+                          onOpenView={onOpenView}
+                        />
+                      )}
+                      {(!m.swarm || m.text) && !(m.fullQa && m.pending) && !(m.card && !m.text) && (
                         <div
                           className={cn(
                             "text-sm leading-relaxed break-words",

@@ -38,6 +38,8 @@ export interface StoredMessage {
   created?: CreatedItem[];
   /** Set when a background mission wrote this answer. */
   mission?: string;
+  /** The result card of a chat action (masked): a proposal that waits for yes, or a finished run. See chat/actions/chat-card.ts. */
+  card?: unknown;
 }
 
 /** What a message keeps about an attached file. */
@@ -179,7 +181,7 @@ export class ChatStore {
   }
 
   /** Appends a message (masked) and keeps the title in step with the first question. */
-  append(id: string, m: { role: "user" | "assistant"; text: string; sources?: ChatSource[]; error?: boolean; trace?: Step[]; qa?: unknown; fullQa?: unknown; needsInput?: StoredMessage["needsInput"]; attachments?: StoredAttachment[]; created?: CreatedItem[]; mission?: string }): Chat | null {
+  append(id: string, m: { role: "user" | "assistant"; text: string; sources?: ChatSource[]; error?: boolean; trace?: Step[]; qa?: unknown; fullQa?: unknown; needsInput?: StoredMessage["needsInput"]; attachments?: StoredAttachment[]; created?: CreatedItem[]; mission?: string; card?: unknown }): Chat | null {
     const chat = this.get(id);
     if (!chat) return null;
     const text = maskForStorage(m.text);
@@ -203,6 +205,10 @@ export class ChatStore {
       if (JSON.stringify(safe).length <= MAX_STORED_AGENT_CHARS) msg.fullQa = safe;
     }
     if (m.needsInput) msg.needsInput = maskDeep(m.needsInput);
+    if (m.card !== undefined) {
+      const safe = maskDeep(m.card);
+      if (JSON.stringify(safe).length <= MAX_STORED_AGENT_CHARS) msg.card = safe;
+    }
     if (m.created?.length) msg.created = m.created.slice(0, 10).map((c) => ({ kind: c.kind, id: c.id, label: maskForStorage(c.label).slice(0, 80) }));
     if (m.mission && /^[a-f0-9]{16}$/.test(m.mission)) msg.mission = m.mission;
     if (m.attachments?.length) msg.attachments = m.attachments.slice(0, 10).map((a) => ({ id: a.id, name: a.name, size: a.size, type: a.type, kind: a.kind, status: a.status, ...(a.note ? { note: a.note } : {}), ...(typeof a.chars === "number" ? { chars: a.chars } : {}) }));

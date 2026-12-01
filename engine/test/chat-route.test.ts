@@ -1,5 +1,6 @@
-// The screen's own routing. A Full QA request must reach the chat server: it once went to the agent
-// swarm because it contains "qa ", and the swarm showed PASS without testing anything.
+// The screen's own routing. Only an explicit @role mention followed by an instruction starts the agent swarm.
+// A question or a complaint never does: "can you QA something?" and "i havent told you to QA yet i just asked"
+// once launched the swarm QA agent because a word list matched "qa " anywhere in the message.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,18 +14,29 @@ const { isSwarmMission } = (await import(pathToFileURL(join(web, "lib", "chat-ro
 };
 const plain = { withFiles: false, slash: null, runner: false };
 
-test("full QA requests go to the chat server, not the swarm", () => {
-  for (const q of ["run full QA test on AURA", "do full QA test on AURA", "full QA on aura", "run full selenium and playwright tests on AURA", "test the whole aura app"]) {
+test("questions, complaints and plain requests go to the chat server, not the swarm", () => {
+  for (const q of [
+    "can you QA something?", "i havent told you to QA yet i just asked", "what can you do?", "how do I QA the app?", "I didn't ask you to run QA",
+    "run full QA test on AURA", "do full QA test on AURA", "full QA on aura", "test the whole aura app", "qa the orders screen", "audit the login flow", "run mission on the app",
+    "yes", "no, not now",
+  ]) {
     assert.equal(isSwarmMission(q, plain), false, q);
   }
 });
 
-test("swarm requests still go to the swarm", () => {
-  for (const q of ["@qa check the orders page", "run mission on the app", "audit the login flow", "qa the orders screen"]) {
+test("an @role mention with an instruction still goes to the swarm", () => {
+  for (const q of ["@qa check the orders page", "@security audit localhost backend safety", "@review analyze latest commit changes", "@qa inspect UI features and desktop crawlers", "@qe"]) {
     assert.equal(isSwarmMission(q, plain), true, q);
   }
 });
 
+test("an @role mention that asks a question or complains stays in the chat", () => {
+  for (const q of ["@qa can you QA something?", "@qa what can you do?", "@qa i havent told you to QA yet"]) {
+    assert.equal(isSwarmMission(q, plain), false, q);
+  }
+  assert.equal(isSwarmMission("@qa check the orders page", { ...plain, withFiles: true }), false);
+});
+
 test("the chat screen uses this routing function", () => {
-  assert.match(readFileSync(join(web, "views", "WorkspaceView.tsx"), "utf8"), /const isMission = isSwarmMission\(q, /);
+  assert.match(readFileSync(join(web, "views", "WorkspaceView.tsx"), "utf8"), /const isMission = !choice && isSwarmMission\(q, /);
 });

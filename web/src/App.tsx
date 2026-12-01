@@ -21,6 +21,7 @@ import {
   LayoutDashboard,
   Moon,
   Plug,
+  Wrench,
   Plus,
   Rocket,
   Search,
@@ -90,6 +91,7 @@ const DefectsView = React.lazy(() => import("@/views/DefectsView").then((m) => (
 const FollowupsView = React.lazy(() => import("@/views/FollowupsView").then((m) => ({ default: m.FollowupsView })));
 const AgentsView = React.lazy(() => import("@/views/AgentsView").then((m) => ({ default: m.AgentsView })));
 const HarnessView = React.lazy(() => import("@/views/HarnessView").then((m) => ({ default: m.HarnessView })));
+const ToolsView = React.lazy(() => import("@/views/ToolsView").then((m) => ({ default: m.ToolsView })));
 const PluginsView = React.lazy(() => import("@/views/PluginsView").then((m) => ({ default: m.PluginsView })));
 const KnowledgeView = React.lazy(() => import("@/views/KnowledgeView").then((m) => ({ default: m.KnowledgeView })));
 const MissionsView = React.lazy(() => import("@/views/MissionsView").then((m) => ({ default: m.MissionsView })));
@@ -128,6 +130,7 @@ const NAV_ITEMS = [
   { id: "repo-library", label: "Repo Library", icon: BookOpen },
   { id: "agents", label: "Agents", icon: Bot },
   { id: "harness", label: "QA Harness", icon: Workflow },
+  { id: "tools", label: "Tools", icon: Wrench },
   { id: "plugins", label: "Plugins", icon: Plug },
   { id: "knowledge", label: "Knowledge", icon: Library },
   { id: "settings", label: "Settings", icon: Settings },
@@ -142,7 +145,7 @@ const SIDEBAR_NAV: readonly NavId[] = ["workspace", "home", "qa", "health", "def
 /** Every other page is listed in the Settings menu. */
 const SETTINGS_PAGES: { heading: string; icon: React.ComponentType<{ className?: string }>; ids: readonly NavId[] }[] = [
   { heading: "Quality work", icon: ShieldCheck, ids: ["activity", "missions", "runs", "followups", "workitems", "schedules", "harness"] },
-  { heading: "Assistant", icon: Sparkles, ids: ["agents", "knowledge", "plugins", "usage"] },
+  { heading: "Assistant", icon: Sparkles, ids: ["agents", "knowledge", "tools", "plugins", "usage"] },
 ];
 const IN_SETTINGS: ReadonlySet<string> = new Set(["settings", ...SETTINGS_PAGES.flatMap((g) => g.ids)]);
 
@@ -563,6 +566,7 @@ export function App() {
                   />
                 )}
                 {view === "harness" && <HarnessView />}
+                {view === "tools" && <ToolsView />}
                 {view === "plugins" && <PluginsView />}
                 {view === "knowledge" && <KnowledgeView />}
                 {view === "settings" && <SettingsView tab={settingsTab} onTab={setSettingsTab} scheme={scheme} onSchemeChange={applyScheme} colorTheme={colorTheme} onColorTheme={applyTheme} radius={radius} onRadius={applyRadius} />}

@@ -2,6 +2,7 @@
 // journey specs, safety rules, egress audit logs, and .artifacts/qa screenshots).
 
 import { isFullQaRunId } from "./full-qa-store.ts";
+import { isLabRunId } from "./lab/lab-report.ts";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 import type { GuardConfig } from "../types.ts";
@@ -299,7 +300,11 @@ export function safeQaScreenshotPath(cfg: GuardConfig, rawPath: string): string 
   const fullRoot = resolve(join(cfg.dataDir, "qa", "full"));
   const parts = candidate.startsWith(fullRoot + sep) ? candidate.slice(fullRoot.length + 1).split(sep) : [];
   const fullShot = parts.length === 3 && isFullQaRunId(parts[0]!) && parts[1] === "shots";
-  const allowedRoot = fullShot ? fullRoot : qaArtifactsRoot;
+  // QA Lab runs keep their pictures the same way: <dataDir>/qa/lab/<valid run id>/shots/<file>.
+  const labRoot = resolve(join(cfg.dataDir, "qa", "lab"));
+  const labParts = candidate.startsWith(labRoot + sep) ? candidate.slice(labRoot.length + 1).split(sep) : [];
+  const labShot = labParts.length === 3 && isLabRunId(labParts[0]!) && labParts[1] === "shots";
+  const allowedRoot = fullShot ? fullRoot : labShot ? labRoot : qaArtifactsRoot;
   if (!candidate.startsWith(allowedRoot + sep)) return null;
   const ext = extname(candidate).toLowerCase();
   if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return null;

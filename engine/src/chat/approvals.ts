@@ -6,14 +6,17 @@
 // Actions that exist today (see ACTION_KINDS):
 //   open_attachment  open a file stored in this chat with the default program (allow-listed extensions)
 //   open_link        open an https link to a known code host in the browser (same check as pull requests)
-// Not available, with or without a card: git writes, PR comments or votes, shell, writing repo files,
-// ERP, desktop clicks. Adding an action kind needs the owner's decision and an ADR (see AGENTS.md).
+//   tool_action      one of REO's workspace tools that changes data or runs a command (chat/actions/tool-host.ts). The card shows
+//                    the exact action (command, folder, file diff); REO runs it itself on Approve. Docs: docs/adr/004-chat-actions.md
+// Not available, with or without a card: git writes, PR comments or votes, writing repo files,
+// ERP, desktop clicks. (A shell command exists only as a tool_action: Terminal switched on by the owner, the blocked list in
+// qa/command-rules.json still applies, and the folder limit.) Adding an action kind needs the owner's decision and an ADR (see AGENTS.md).
 //
 // Cards live in memory (a restart declines them). A card waits at most APPROVAL_WAIT_MS.
 
 import { randomBytes } from "node:crypto";
 
-export const ACTION_KINDS = ["open_attachment", "open_link"] as const;
+export const ACTION_KINDS = ["open_attachment", "open_link", "tool_action"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 /** How long a card waits for the owner; then it counts as declined. */

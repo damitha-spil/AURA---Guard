@@ -1,0 +1,47 @@
+{
+  "$comment": "QA Lab flows. DATA, not code. A flow is a list of steps run through the app's QA MCP. Every click is judged by qa/forbidden-actions.json (tier 1): the chat Send button is allowed, every ERP save, send, confirm and delete name is hard-blocked. A flow ends with 'reached approval, not approved' when a control that would write to an ERP appears. 'requires' words must appear in what REO learned about the repo for the flow to be offered. Fixtures are invented sample files from the fixtures step (qa/fixtures/generated/). Match fields are ANDed; text matches the control's label.",
+  "approvalNames": ["save to spil glass", "send to spil glass", "to spil glass", "confirm order", "place order", "approve", "save draft", "checkout", "publish"],
+  "keywords": ["attach", "upload", "shape", "order", "chat", "approve", "draft", "match", "helper"],
+  "flows": [
+    {
+      "id": "order-attach-and-match-shapes",
+      "title": "Attach a sample order PDF and ask to match its shapes",
+      "requires": ["attach", "shape", "order"],
+      "fixtures": ["sample-order.pdf"],
+      "steps": [
+        { "do": "navigate", "route": "#/home" },
+        { "do": "attach", "fixture": "sample-order.pdf", "label": "Attach the sample order PDF" },
+        { "do": "type", "match": { "role": "textbox" }, "value": "Please read the attached order and match its shapes.", "label": "Ask Aura about the order" },
+        { "do": "click", "match": { "text": "Send" }, "label": "Press Send in the chat" },
+        { "do": "wait_text", "text": "Sample Glass Co", "timeoutMs": 90000 },
+        { "do": "assert_text", "text": "1200", "label": "The order shows a size from the file" },
+        { "do": "stop_at_approval", "label": "Stop at any approval that would save to an ERP" }
+      ]
+    },
+    {
+      "id": "order-from-pasted-email",
+      "title": "Paste a sample order email and check Aura reads it",
+      "requires": ["order", "chat"],
+      "fixtures": ["sample-order.txt"],
+      "steps": [
+        { "do": "navigate", "route": "#/home" },
+        { "do": "type", "match": { "role": "textbox" }, "value": "{{fixture:sample-order.txt}}", "label": "Paste the sample order email" },
+        { "do": "click", "match": { "text": "Send" }, "label": "Press Send in the chat" },
+        { "do": "wait_text", "text": "Sample Glass Co", "minCount": 2, "timeoutMs": 90000 },
+        { "do": "stop_at_approval", "label": "Stop at any approval that would save to an ERP" }
+      ]
+    },
+    {
+      "id": "chat-round-trip",
+      "title": "Send a short message and see an answer arrive",
+      "requires": ["chat"],
+      "fixtures": [],
+      "steps": [
+        { "do": "navigate", "route": "#/home" },
+        { "do": "type", "match": { "role": "textbox" }, "value": "Reply with the single word ready.", "label": "Type a short message" },
+        { "do": "click", "match": { "text": "Send" }, "label": "Press Send in the chat" },
+        { "do": "wait_text", "text": "ready", "minCount": 2, "timeoutMs": 60000 }
+      ]
+    }
+  ]
+}

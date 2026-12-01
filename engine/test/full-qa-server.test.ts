@@ -1,5 +1,5 @@
-// The chat route for "full QA on <app>": decided by plain rules (no model), streamed as NDJSON, stored
-// with the message. The app connection is a fake.
+// The chat route for "full QA on <app>": decided by plain rules (no model), a proposal first, run after confirmation,
+// streamed as NDJSON, stored with the message. The app connection is a fake.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -40,7 +40,14 @@ test("full QA streams typed events, stores the card with the message, and mode a
   const post = (path: string, body: unknown, accept = "application/x-ndjson") => fetch(base + path, { method: "POST", headers: { ...headers, Accept: accept }, body: JSON.stringify(body) });
   try {
     const id = ((await (await post("/api/chats", {}, "application/json")).json()) as { id: string }).id;
-    const body = await (await post(`/api/chats/${id}/ask`, { question: "do full QA test on sample" })).text();
+    // Full QA clicks risky controls, so a plain message only makes a proposal; "yes" goes through confirmGate.
+    const proposal = (await (await post(`/api/chats/${id}/ask`, { question: "do full QA test on sample" })).text()).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
+    assert.equal(proposal.at(-1)!.card.proposal.actionId, "fullqa.run");
+    assert.ok(!proposal.some((e) => e.type === "fullqa"), "nothing ran yet");
+    const gate = await post(`/api/chats/${id}/ask`, { question: "yes" });
+    assert.equal(gate.status, 409);
+    const confirmToken = ((await gate.json()) as { confirm: { token: string } }).confirm.token;
+    const body = await (await post(`/api/chats/${id}/ask`, { question: "yes", confirmToken })).text();
     const events = body.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
     const kinds = events.filter((e) => e.type === "fullqa").map((e) => e.event.kind);
     assert.equal(kinds[0], "start");

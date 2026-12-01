@@ -181,6 +181,20 @@ import type { RepoRouteDeps } from "../repos/routes.ts";
 import { handleCodeReviewRoute } from "./code-review-routes.ts";
 import { handleCodeQualityRoute } from "./code-quality-routes.ts";
 import { handleRsiRoute } from "./rsi-routes.ts";
+import { handleQaLabRoute } from "./qa-lab-routes.ts";
+import { handleToolsRoute } from "./tools-routes.ts";
+import { planChat } from "../chat/actions/plan.ts";
+import type { Plan } from "../chat/actions/plan.ts";
+import { describeGate, runAction } from "../chat/actions/run.ts";
+import type { ActionContext } from "../chat/actions/run.ts";
+import type { ChatCard } from "../chat/actions/chat-card.ts";
+import { prepareToolCall, runToolCall } from "../chat/actions/tool-host.ts";
+import { loadToolSettings } from "../chat/actions/tool-settings.ts";
+import type { ToolDeps } from "../chat/actions/tool-types.ts";
+import { makeToolCtx } from "../chat/actions/workspace.ts";
+import { isLabRunning } from "../qa/lab/lab-run.ts";
+import { createPrInsight } from "../prs/insight.ts";
+import { pullDiff } from "../prs/pr-diff.ts";
 import { handleLivePagesRoute } from "./live-pages-routes.ts";
 import { renderLivePageDocument } from "../live-pages/store.ts";
 import type { ReviewProviderDeps } from "../review/providers-hub.ts";
@@ -256,6 +270,8 @@ export interface ServerDeps {
   healthTools?: HealthToolsDeps;
   /** Full QA layers: tests inject a fake app connection and fake tools. */
   fullQa?: FullQaDeps;
+  /** QA Lab: tests inject a fake process, app connection and learner. */
+  qaLab?: import("../qa/lab/lab-run.ts").LabDeps;
   complete: CompleteFn;
   /** Opens the index; null when it does not exist. release() is called when the request is done. */
   openIndex?: () => { db: Db; release: () => void } | null;
@@ -275,6 +291,8 @@ export interface ServerDeps {
   codeReviewProviders?: ReviewProviderDeps;
   /** Opens a stored attachment with the OS default app: tests inject a fake. */
   openFile?: (command: string, args: string[]) => Promise<void>;
+  /** Chat tools (commands, git state, web): tests inject fakes. */
+  chatTools?: ToolDeps;
 }
 
 export function backendLabel(id: string | null): string {
@@ -337,6 +355,7 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
   const repoRoutes = createRepoRoutes(deps.repos);
   const prRoutes = createPrRoutes(deps.repos?.pulls, cfg.root);
   const listPullsForAgent = createPullLister(deps.repos?.pulls);
+  const prInsight = createPrInsight(deps.repos?.pulls, cfg.root);
   const providerRoutes = createProviderRoutes();
   const lock = new HeavyLock();
   const confirmations = new Confirmations();
@@ -445,6 +464,8 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
       return;
     }
     if (await handleRsiRoute({ req, res, path, method, cfg })) return;
+    if (await handleQaLabRoute({ req, res, path, method, cfg, lock, confirmGate, deps: deps.qaLab })) return;
+    if (await handleToolsRoute({ req, res, path, method, cfg })) return;
     if (await handleLivePagesRoute({ req, res, path, method, cfg })) return;
     // Cheap liveness answer for the app's connection check: no index, files or model.
     if (path === "/api/ping" && method === "GET") return json(res, 200, { ok: true });
@@ -719,6 +740,39 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
           .filter((a) => !attIds.includes(a.id) && a.status !== "blocked").slice(0, MAX_FILES_PER_MESSAGE).map(loaded);
         const attachmentInput: AttachmentsInput | undefined = sentFiles.length || earlierFiles.length ? { current: sentFiles.map(loaded), earlier: earlierFiles } : undefined;
         const hasFiles = sentFiles.length > 0;
+        // Chat actions (docs/adr/004-chat-actions.md): REO's own rules decide what the message is (question, instruction, follow-up,
+        // correction) BEFORE anything is stored or started. A question or a correction never starts work; a confirmed proposal
+        // is gated by confirmGate here, so a refused or unconfirmed request leaves no trace in the chat file.
+        const mayPlan = !hasFiles && body["mode"] !== "ask" && body["mission"] !== true && body["runJourneys"] !== true && parseToolLine(question) === null;
+        const preCtrl = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) preCtrl.abort(); });
+        const toolSettings = loadToolSettings(dcfg.dataDir);
+        const mkToolCtx = (userText: string, confirmed = false, extra: { signal?: AbortSignal; onProgress?: (c: ChatCard) => void } = {}) => makeToolCtx(dcfg, {
+          chatId: id, settings: toolSettings, confirmed, userText, ...(extra.signal ? { signal: extra.signal } : {}), ...(extra.onProgress ? { onProgress: extra.onProgress } : {}),
+          deps: { ...(deps.native ? { native: deps.native } : {}), ...(deps.chatTools ?? {}), openIndex: deps.chatTools?.openIndex ?? openIndex },
+        });
+        const mkActionCtx = (confirmed: boolean, extra: { signal?: AbortSignal; emit?: (c: ChatCard) => void } = {}): ActionContext => ({
+          cfg: dcfg, settings: toolSettings, chatId: id, lock, labDeps: deps.qaLab, healthDeps: deps.healthTools, signal: extra.signal, emit: extra.emit,
+          pulls: {
+            list: () => listPullsForAgent(dcfg, "open", false),
+            explain: async (repoId, n) => ({ summary: (await prInsight.explainPreview(dcfg, repoId, n)).summary }),
+            diff: (repoId, n) => pullDiff(dcfg, repoId, n, false, deps.repos?.pulls ?? {}),
+          },
+          toolCtx: (c) => mkToolCtx(question, c || confirmed, { ...(extra.signal ? { signal: extra.signal } : {}), ...(extra.emit ? { onProgress: extra.emit } : {}) }),
+        });
+        let actionPlan: Plan = { type: "pass", reason: "not planned" };
+        if (mayPlan) {
+          const lastBot = [...chat.messages].reverse().find((x) => x.role === "assistant");
+          actionPlan = await planChat({
+            message: question, history, cfg: dcfg, settings: toolSettings, lastCard: (lastBot?.card as ChatCard | undefined) ?? null, labRunning: isLabRunning(),
+            complete: (r) => deps.complete({ ...r, sessionId: id, signal: r.signal ?? preCtrl.signal }), toolCtx: (t) => mkToolCtx(t),
+          });
+          if (actionPlan.type === "confirmed") {
+            const gate = await describeGate(actionPlan.actionId, actionPlan.inputs, mkActionCtx(false));
+            if (gate && "refused" in gate) actionPlan = { type: "answer", text: `I did not start it: ${gate.refused}` };
+            else if (gate && !confirmGate(res, body, { action: `chat:${actionPlan.actionId}`, what: gate.what, where: gate.where, sends: gate.sends })) return;
+          }
+        }
         store.append(id, { role: "user", text: question, ...(hasFiles ? { attachments: sentFiles } : {}) });
         const notesOnly = body["notesOnly"] === true;
         const streaming = wantsNdjson(req);
@@ -743,7 +797,8 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
         };
         // "Do full QA on <app>": an explicit request, routed by plain rules before any model or the diff-based QA agent.
         // The engine drives the run; no model is given a click tool (docs/adr/002-full-qa-real-clicks.md).
-        const fullQa = !hasFiles && body["mode"] !== "ask" && body["mission"] !== true && body["runJourneys"] !== true ? detectFullQa(question) : null;
+        // It starts only from a confirmed proposal (the planner above); a plain message never starts it.
+        const fullQa = actionPlan.type === "confirmed" && actionPlan.actionId === "fullqa.run" ? { app: String(actionPlan.inputs["app"] ?? "") } : null;
         if (fullQa) {
           const finish = (text: string, ok: boolean, result?: unknown): void => {
             const stored = store.append(id, { role: "assistant", text, sources: [], trace, ...(result ? { fullQa: result } : {}), ...(ok ? {} : { error: true }) });
@@ -773,6 +828,27 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
             lock.release();
           }
           return finish(text, ok, result);
+        }
+        // The other chat actions: an answer, a proposal, a read, or a confirmed run with live progress and a result card.
+        if (actionPlan.type !== "pass") {
+          const plan = actionPlan;
+          const finishAction = (text: string, card?: ChatCard, o: { error?: boolean; options?: { id: string; label: string; value: string }[] } = {}): void => {
+            const needsInput = o.options?.length ? { question: "Choose one", options: o.options } : undefined;
+            const stored = store.append(id, { role: "assistant", text, sources: [], trace, ...(card ? { card } : {}), ...(needsInput ? { needsInput } : {}), ...(o.error ? { error: true } : {}) });
+            if (live) {
+              live(o.error ? { type: "error", message: text, kind: "action", chat: stored } : { type: "answer", text, sources: [], ...(card ? { card } : {}), ...(needsInput ? { needsInput } : {}), chat: stored });
+              return void res.end();
+            }
+            return json(res, 200, { ok: !o.error, text, sources: [], agent: "action", ...(card ? { card } : {}), ...(needsInput ? { needsInput } : {}), chat: stored });
+          };
+          if (plan.type === "answer") return finishAction(plan.text, plan.card, plan.options ? { options: plan.options } : {});
+          if (plan.type === "propose") return finishAction(plan.text, plan.card);
+          if (plan.type === "run" || plan.type === "confirmed") {
+            live?.({ type: "agent", agent: "action", label: "Working on it", state: "started" });
+            const r = await runAction(plan.actionId, plan.inputs, mkActionCtx(plan.type === "confirmed", { signal: ctrl.signal, ...(live ? { emit: (card: ChatCard) => live?.({ type: "card", card }) } : {}) }), { confirmed: plan.type === "confirmed" });
+            live?.({ type: "agent", agent: "action", label: "Working on it", state: r.error ? "error" : "done" });
+            return finishAction(r.text, r.card, r.error ? { error: true } : {});
+          }
         }
         // QA requests go to the QA sub-agent (deterministic routing, no model call to decide).
         const modeIn = body["mode"] === "qa" || body["mode"] === "ask" ? (body["mode"] as RouteMode) : undefined;
@@ -854,9 +930,22 @@ export function createGuardServer(cfg: GuardConfig, deps: ServerDeps): Server {
           ...(c.maxLoopMs ? { maxLoopMs: c.maxLoopMs } : {}),
           // Approval tools exist only when someone can see the card: a live stream, or a mission (shown by polling).
           ...(c.canAsk ? { actions: {
-            approve: (r: { kind: "open_attachment" | "open_link"; title: string; detail: string; run: () => Promise<string> }) =>
+            approve: (r: { kind: "open_attachment" | "open_link" | "tool_action"; title: string; detail: string; run: () => Promise<string> }) =>
               approvals.request({ ...r, chatId: id, signal: c.signal, ...(c.onCard ? { onCard: c.onCard, onDecided: c.onCard } : {}) }),
             attachments: chatFiles,
+            // REO's workspace tools for use_tool. A call that must be confirmed runs only inside the approval card above.
+            hostTool: {
+              prepare: async (tool: string, targs: Record<string, unknown>) => {
+                const p = await prepareToolCall(tool, { ...targs, fromModel: true }, mkToolCtx(question));
+                if (!p.ok) return p;
+                const pv = p.preview;
+                const sends = (pv?.sends ?? {}) as Record<string, unknown>;
+                const text = typeof sends["command"] === "string" ? String(sends["command"]) : typeof sends["script"] === "string" ? String(sends["script"]) : "";
+                const detail = [pv?.what ?? p.tool.description, pv ? `Where: ${pv.where}` : "", text ? `Command: ${text}` : "", pv?.diff ? `Change:\n${pv.diff}` : ""].filter(Boolean).join("\n");
+                return { ok: true as const, needsConfirm: p.needsConfirm, title: p.tool.title, detail, changes: p.tool.risk === "changes-data" };
+              },
+              run: (tool: string, targs: Record<string, unknown>, confirmed: boolean) => runToolCall(tool, { ...targs, fromModel: true }, mkToolCtx(question, confirmed, { signal: c.signal })),
+            },
             openLink: async (url: string): Promise<void> => {
               const cmd = browserCommand(url);
               await (deps.repos?.launch ?? defaultLaunch)(cmd.command, cmd.args);

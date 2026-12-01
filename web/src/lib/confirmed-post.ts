@@ -11,7 +11,7 @@ export function setConfirmAsker(fn: Asker | null): void {
   asker = fn;
 }
 
-const CANCELLED = "Cancelled. Nothing was sent.";
+export const CANCELLED = "Cancelled. Nothing was sent.";
 export const confirmOf = (v: unknown): ConfirmAsk | null => {
   const c = (v as { confirm?: Partial<ConfirmAsk> } | null)?.confirm;
   return c && typeof c.token === "string" ? { token: c.token, what: String(c.what ?? ""), where: String(c.where ?? ""), sends: String(c.sends ?? "") } : null;
