@@ -133,6 +133,7 @@ export async function handleQaLabRoute(c: QaLabRouteContext): Promise<boolean> {
       ...(strList(body["reportDirs"], 5) ? { reportDirs: strList(body["reportDirs"], 5)! } : {}),
       ...(body["cleanReportDirs"] === true ? { cleanReportDirs: true } : {}),
       ...(body["allowUnprotected"] === true ? { allowUnprotected: true } : {}),
+      ...(body["stopRunning"] === true ? { stopRunning: true } : {}),
     };
     // The owner confirms the exact command, folder and what the run may do before anything starts.
     let shown = command ? { argv, cwd: command.cwd ?? "." } : undefined;
@@ -148,9 +149,9 @@ export async function handleQaLabRoute(c: QaLabRouteContext): Promise<boolean> {
     const understood = await learnRepo(cfg, repoPath).then((l) => ({ whatItIs: l.understanding.whatItIs, limits: l.understanding.rulesAndLimits.slice(0, 4) })).catch(() => undefined);
     if (!c.confirmGate(res, body, {
       action: "qa-lab-run",
-      what: startApp ? "Run this development command on this PC, then test the app it starts" : "Test the app that is already running",
+      what: startApp ? (options.stopRunning ? "Stop programs running from this repo, then run this development command" : "Run this development command on this PC, then test the app it starts") + (options.stopRunning ? ", then test the app it starts" : "") : "Test the app that is already running",
       where: startApp ? `${(shown?.argv ?? []).join(" ")} in ${repoPath}` : "the app's local QA MCP",
-      sends: { ...(shown ? { command: shown } : {}), ...(understood ? { understoodFirst: understood } : {}), safeMode: "only ordinary controls are pressed; every approval stops the run", dataProtection: startApp ? "the app's data folder is copied before and restored after" : "none: attach mode", ...(options.set ? { scenarios: options.set } : {}) },
+      sends: { ...(shown ? { command: shown } : {}), ...(understood ? { understoodFirst: understood } : {}), ...(options.stopRunning ? { stopsFirst: "programs whose command line or file is inside this repo folder (for example cargo tauri dev and the app it built); never REO" } : {}), safeMode: "only ordinary controls are pressed; every approval stops the run", dataProtection: startApp ? "the app's data folder is copied before and restored after" : "none: attach mode", ...(options.set ? { scenarios: options.set } : {}) },
     })) return true;
     if (!c.lock.tryAcquire("qa-lab")) throw new HttpError(409, `${c.lock.running ?? "Another heavy job"} is still running.`);
     const ctrl = new AbortController();

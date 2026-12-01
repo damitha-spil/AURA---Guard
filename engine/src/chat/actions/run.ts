@@ -92,9 +92,9 @@ export async function describeGate(id: string, inputs: Inputs, c: ActionContext)
     if (!shown) return { refused: "No run command was found in that repo. Add one in the QA Lab." };
     const set = SET(inputs["set"]);
     return {
-      what: "Run this development command on this PC, then test the app it starts",
+      what: "Stop anything already running from this repo, run this development command on this PC, then test the app it starts",
       where: `${shown.argv.join(" ")} in ${f.path}`,
-      sends: { command: shown, understoodFirst: understood, safeMode: "only ordinary controls are pressed; every approval stops the run", dataProtection: "the app's data folder is copied before and restored after", ...(set ? { scenarios: set } : {}) },
+      sends: { command: shown, stopsFirst: "programs started from this repo folder (for example cargo tauri dev and the app it built); never REO", understoodFirst: understood, safeMode: "only ordinary controls are pressed; every approval stops the run", dataProtection: "the app's data folder is copied before and restored after", ...(set ? { scenarios: set } : {}) },
     };
   }
   if (id === "lab.restore") {
@@ -142,7 +142,7 @@ function labCard(rep: LabReport, f: { name: string }): ChatCard {
   return {
     kind: "lab-report", title: `QA Lab: ${f.name}`, status: rep.verdict === "passed" ? "done" : rep.verdict === "cancelled" ? "stopped" : "failed",
     summary: rep.notice, facts, rows, links: [{ label: "Open the full report", view: "qa" }], next,
-    explain: rep.verdict === "passed" ? "The run finished and nothing it pressed failed." : rep.verdict === "incomplete" ? "The run finished, but some parts could not be checked. The list says which." : rep.verdict === "cancelled" ? "You stopped the run. The app's data was still put back." : rep.verdict === "blocked" ? "The run could not start. The reason is in the report." : "The run found problems. The failures are listed.",
+    explain: rep.verdict === "passed" ? "The run finished and nothing it pressed failed." : rep.verdict === "incomplete" ? "The run finished, but some parts could not be checked. The list says which." : rep.verdict === "cancelled" ? "You stopped the run. The app's data was still put back." : rep.verdict === "blocked" ? `The run could not start: ${rep.phases.find((p) => p.status === "blocked")?.reason ?? "the reason is in the report."}` : "The run found problems. The failures are listed.",
   };
 }
 
@@ -179,7 +179,7 @@ async function runLabAction(id: string, inputs: Inputs, c: ActionContext): Promi
   try {
     const set = SET(inputs["set"]);
     const rep = await runQaLab(c.cfg, {
-      repoPath: f.path, startApp: true, signal: ctrl.signal, onProgress,
+      repoPath: f.path, startApp: true, stopRunning: true, signal: ctrl.signal, onProgress,
       ...(id === "scenarios.run" ? { flowIds: [] as string[] } : {}), ...(set ? { set } : {}),
     }, c.labDeps ?? {});
     const card = labCard(rep, f);

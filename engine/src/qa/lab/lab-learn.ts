@@ -449,7 +449,8 @@ export function readLearnedCache(dataDir: string, s: { repoKey: string; commit: 
   if (!existsSync(file)) return null;
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as LearnedSystem;
-    return parsed.schema === 2 ? parsed : null;
+    // A copy saved before the understanding existed is stale: learn again rather than show half a result.
+    return parsed.schema === 2 && parsed.understanding && typeof parsed.understanding.whatItIs === "string" ? parsed : null;
   } catch {
     return null;
   }

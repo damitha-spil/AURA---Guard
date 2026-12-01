@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { upsertDefect } from "../../defects/store.ts";
-import { busyProcesses, memoryPressure } from "../../guard/resources.ts";
+import { busyProcesses, memoryPressure, stopProcessesIn } from "../../guard/resources.ts";
 import { defaultConnect } from "../../plugins/mcp-hub.ts";
 import type { ExternalMcpServer, McpConnectFn } from "../../plugins/mcp-hub.ts";
 import type { GuardConfig } from "../../types.ts";
@@ -51,6 +51,8 @@ export const LAB_PHASES: { id: LabPhaseId; title: string }[] = [
 /** How long the app gets to build and answer. A cold Rust build is slow, so this is generous but bounded. */
 export const READY_TIMEOUT_MS = 20 * 60_000;
 export const READY_POLL_MS = 3_000;
+/** Time for Windows to release files and memory after the running copy is stopped. */
+export const STOP_SETTLE_MS = 3_000;
 export const MAX_REPORT_ACTIONS = 800;
 
 export interface LabRunOptions {
@@ -73,6 +75,8 @@ export interface LabRunOptions {
   cleanReportDirs?: boolean;
   /** Continue even when the app's data folder could not be found (it cannot then be restored). */
   allowUnprotected?: boolean;
+  /** Stop programs started from the repo folder (a dev build or the app) before the run. */
+  stopRunning?: boolean;
   readyTimeoutMs?: number;
   signal?: AbortSignal;
   onProgress?: (e: LabEvent) => void;
@@ -87,6 +91,7 @@ export interface LabDeps {
   sleep?: (ms: number) => Promise<void>;
   env?: NodeJS.ProcessEnv;
   busy?: (names: string[]) => Promise<string[]>;
+  stopIn?: (folder: string) => Promise<string[]>;
   lowMemory?: () => boolean;
   appDirs?: TargetSpec[];
   probeCdp?: typeof probeCdp;
@@ -259,17 +264,22 @@ async function run(cfg: GuardConfig, opts: LabRunOptions, deps: LabDeps): Promis
       command = { argv: chosen.argv, cwd: chosen.cwd, source: chosen.source };
       report.command = command;
       const busy = deps.busy ?? busyProcesses;
+      const stoppedFirst: string[] = [];
+      if (opts.stopRunning) {
+        stoppedFirst.push(...await (deps.stopIn ?? stopProcessesIn)(L.repoPath));
+        if (stoppedFirst.length) await sleep(STOP_SETTLE_MS);
+      }
       const building = await busy(cfg.busyProcesses);
-      if (building.length) return { status: "blocked", reason: `${building.join(", ")} ${building.length === 1 ? "is" : "are"} running. Stop ${building.length === 1 ? "it" : "them"} first: this PC runs out of memory during parallel builds.` };
+      if (building.length) return { status: "blocked", reason: `${building.join(", ")} ${building.length === 1 ? "is" : "are"} running. Stop ${building.length === 1 ? "it" : "them"} first: this PC runs out of memory during parallel builds.${opts.stopRunning ? " REO stopped what it started from this repo; the rest belongs to something else." : " Or choose \"Stop the running copy, then start it\" so REO stops what runs from this repo."}` };
       if ((deps.lowMemory ?? (() => memoryPressure().low))()) return { status: "blocked", reason: "Free memory is low. Close other programs, then run again." };
       const running = await busy(L.appIdentity.processNames);
-      if (running.length) return { status: "blocked", reason: `The app is running (${running.join(", ")}). Close it first: its data is copied only while it is stopped.` };
+      if (running.length) return { status: "blocked", reason: `The app is running (${running.join(", ")}). Close it first: its data is copied only while it is stopped.${opts.stopRunning ? "" : " Or choose \"Stop the running copy, then start it\"."}` };
       const targets = deps.appDirs ?? resolveAppDataDirs(L.appIdentity, env);
       if (!targets.length && !opts.allowUnprotected) return { status: "blocked", reason: "The app's data folder was not found (no bundle identifier in the repo, or the folder does not exist yet), so it could not be copied and restored. Start the app once, or allow an unprotected run." };
       for (const dir of opts.reportDirs ?? []) reportBefore.set(dir, listFiles(dir));
       if (targets.length) {
         protection = await protectFolders(cfg.dataDir, runId, targets);
-        return { status: "passed", notes: [`Copied ${protection.targets.map((t) => `${t.id} (${t.files} files)`).join(", ")}. Secret stores were copied as opaque bytes and never read.`] };
+        return { status: "passed", notes: [...(stoppedFirst.length ? [`Stopped the running copy first: ${stoppedFirst.join(", ")}.`] : []), `Copied ${protection.targets.map((t) => `${t.id} (${t.files} files)`).join(", ")}. Secret stores were copied as opaque bytes and never read.`] };
       }
       return { status: "skipped", reason: "No data folder found; the run goes on without protection because you allowed it." };
     });

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FolderPicker } from "@/components/app/folder-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiGet, apiPost } from "@/lib/api";
 import { confirmedPost, confirmedStream } from "@/lib/confirmed-post";
@@ -156,10 +157,12 @@ export function QaLabPanel() {
   const [repos, setRepos] = React.useState<RepoItem[]>([]);
   const [repoId, setRepoId] = React.useState(CUSTOM);
   const [repoPath, setRepoPath] = React.useState("");
+  const [picking, setPicking] = React.useState(false);
   const [learned, setLearned] = React.useState<LearnedLite | null>(null);
   const [learning, setLearning] = React.useState(false);
   const [commandId, setCommandId] = React.useState("");
   const [startApp, setStartApp] = React.useState(true);
+  const [stopFirst, setStopFirst] = React.useState(false);
   const [set, setSet] = React.useState(NO_SET);
   const [mcpUrl, setMcpUrl] = React.useState("");
   const [shapeUrl, setShapeUrl] = React.useState("");
@@ -204,7 +207,7 @@ export function QaLabPanel() {
     setView(emptyLabView());
     try {
       await confirmedStream("/api/qa/lab/run", {
-        ...target(), startApp, ...(commandId && startApp ? { commandId } : {}), ...(mcpUrl.trim() ? { mcpUrl: mcpUrl.trim() } : {}),
+        ...target(), startApp, ...(startApp && stopFirst ? { stopRunning: true } : {}), ...(commandId && startApp ? { commandId } : {}), ...(mcpUrl.trim() ? { mcpUrl: mcpUrl.trim() } : {}),
         ...(set !== NO_SET ? { set } : {}), ...(shapeUrl.trim() ? { shapeServiceUrl: shapeUrl.trim() } : {}),
       }, (ev) => {
         if (ev["kind"]) setView((p) => applyLabEvent(p ?? emptyLabView(), ev));
@@ -266,14 +269,18 @@ export function QaLabPanel() {
                 <SelectTrigger id="lab-repo" className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {repos.map((r) => <SelectItem key={r.id} value={r.id}>{r.id}</SelectItem>)}
-                  <SelectItem value={CUSTOM}>A folder I type</SelectItem>
+                  <SelectItem value={CUSTOM}>Another folder on this PC</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             {repoId === CUSTOM && (
               <div className="grid min-w-0 gap-1.5">
-                <Label className="text-xs" htmlFor="lab-path">Folder (absolute path)</Label>
-                <Input id="lab-path" className="h-8 font-mono text-xs" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Folder of a git repository" />
+                <Label className="text-xs" htmlFor="lab-path">Folder</Label>
+                <div className="flex min-w-0 gap-2">
+                  <Input id="lab-path" className="h-8 min-w-0 flex-1 font-mono text-xs" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Choose a git repository folder" />
+                  <Button type="button" size="sm" variant="outline" className="h-8 shrink-0" onClick={() => setPicking(true)}>Browse…</Button>
+                </div>
+                <FolderPicker open={picking} start={repoPath} onClose={() => setPicking(false)} onPick={(p) => { setRepoPath(p); setPicking(false); }} />
               </div>
             )}
           </div>
@@ -292,6 +299,7 @@ export function QaLabPanel() {
             <CardDescription className="text-xs">Commit {learned.commit.slice(0, 10)}{learned.dirty ? " with uncommitted changes" : ""}. {learned.cached ? "From the saved copy." : "Just read."} {learned.counts.docs} docs, {learned.screens.length} screens, {learned.runCommands.length} run commands.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 text-xs">
+            {learned.understanding && (
             <section className="flex min-w-0 flex-col gap-1.5">
               <h4 className="text-xs font-semibold">What REO understood first</h4>
               <p className="break-words">{learned.understanding.whatItIs}</p>
@@ -301,6 +309,7 @@ export function QaLabPanel() {
               )}
               <p className="text-muted-foreground text-[11px] break-words">Built from {learned.understanding.sources.slice(0, 6).join(", ") || "no document"}.</p>
             </section>
+            )}
             {learned.notes.map((n, i) => <p key={i} className="text-amber-700 dark:text-amber-400 break-words">{n}</p>)}
             <Block title={`Feature map (${learned.featureMap.length})`}>
               <div className="flex flex-wrap gap-1.5">{learned.featureMap.slice(0, 60).map((f) => <Badge key={f.id} variant="outline" className="max-w-full truncate text-[11px]" title={f.expectedResult}>{f.entryPoint}</Badge>)}</div>
@@ -344,10 +353,11 @@ export function QaLabPanel() {
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="grid min-w-0 gap-1.5">
               <Label className="text-xs" htmlFor="lab-mode">App</Label>
-              <Select value={startApp ? "start" : "attach"} onValueChange={(v) => setStartApp(v === "start")}>
+              <Select value={!startApp ? "attach" : stopFirst ? "restart" : "start"} onValueChange={(v) => { setStartApp(v !== "attach"); setStopFirst(v === "restart"); }}>
                 <SelectTrigger id="lab-mode" className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="start">Start it for me (data is protected)</SelectItem>
+                  <SelectItem value="restart">Stop the running copy, then start it (data is protected)</SelectItem>
                   <SelectItem value="attach">It is already running (data is not protected)</SelectItem>
                 </SelectContent>
               </Select>

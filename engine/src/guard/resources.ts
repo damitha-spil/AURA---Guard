@@ -62,3 +62,42 @@ export async function canRunHeavyWork(cfg: GuardConfig): Promise<{ ok: boolean; 
   if (mem.low) reasons.push(`low memory: ${mem.freeMb} MB free of ${mem.totalMb} MB`);
   return { ok: reasons.length === 0, reasons };
 }
+
+/**
+ * Stops programs started from inside `folder` (for example `cargo tauri dev` and the app it built), with
+ * their child processes. Only processes whose command line or program file names that folder are touched,
+ * never REO itself. Returns the names stopped. Windows only; elsewhere it stops nothing.
+ */
+export async function stopProcessesIn(folder: string): Promise<string[]> {
+  if (process.platform !== "win32" || !folder.trim()) return [];
+  const want = folder.replace(/[\/]+$/, "").toLowerCase();
+  let rows: { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null; ExecutablePath: string | null }[] = [];
+  try {
+    const { stdout } = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+      "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress"],
+      { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    const parsed = JSON.parse(stdout) as typeof rows | (typeof rows)[number];
+    rows = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    return [];
+  }
+  // REO and its own parents are never stopped, even if they were started from that folder.
+  const mine = new Set<number>([process.pid]);
+  for (let p = rows.find((r) => r.ProcessId === process.pid); p; p = rows.find((r) => r.ProcessId === p!.ParentProcessId)) {
+    if (mine.has(p.ParentProcessId)) break;
+    mine.add(p.ParentProcessId);
+  }
+  const inFolder = (r: (typeof rows)[number]): boolean =>
+    [r.CommandLine, r.ExecutablePath].some((t) => {
+      const s = (t ?? "").toLowerCase();
+      return s.includes(want + "\\") || s.includes(want + "/") || s.endsWith(want) || s.includes(want + "\"");
+    });
+  const targets = rows.filter((r) => !mine.has(r.ProcessId) && inFolder(r));
+  // Only the top of each tree: taskkill /T takes the children with it.
+  const ids = new Set(targets.map((r) => r.ProcessId));
+  const tops = targets.filter((r) => !ids.has(r.ParentProcessId));
+  for (const t of tops) {
+    await run("taskkill", ["/PID", String(t.ProcessId), "/T", "/F"], { windowsHide: true }).catch(() => undefined);
+  }
+  return [...new Set(targets.map((r) => r.Name))];
+}

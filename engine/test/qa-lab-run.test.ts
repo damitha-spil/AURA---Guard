@@ -185,6 +185,24 @@ test("Stop in the middle of the screens: the run is cancelled, the app is stoppe
   assert.equal(r.child() !== null && report.process.exit !== null, true, "the process was ended");
 });
 
+test("stop the running copy first: what runs from the repo is stopped, then the run goes on", async () => {
+  const r = rig({ busy: ["cargo"] });
+  let busyNow = true;
+  const stoppedIn: string[] = [];
+  r.deps.busy = async (names) => (names.length && busyNow && names.includes("cargo") ? ["cargo"] : []);
+  r.deps.stopIn = async (folder) => { stoppedIn.push(folder); busyNow = false; return ["cargo.exe", "personal-agent.exe"]; };
+  const report = await run(r, { stopRunning: true });
+  const protect = report.phases.find((p) => p.id === "protect")!;
+  assert.equal(protect.status, "passed", JSON.stringify(protect));
+  assert.equal(stoppedIn.length, 1);
+  assert.match((protect.notes ?? []).join(" "), /Stopped the running copy first: cargo\.exe, personal-agent\.exe/);
+
+  const without = rig({ busy: ["cargo"] });
+  without.deps.stopIn = async () => { throw new Error("must not stop without the option"); };
+  const blocked = await run(without);
+  assert.match(blocked.phases.find((p) => p.id === "protect")!.reason!, /Stop the running copy, then start it/);
+});
+
 test("refused up front: a build is running, the app is already open, or its data folder is unknown", async () => {
   const busy = rig({ busy: ["cargo"] });
   const a = await run(busy);
